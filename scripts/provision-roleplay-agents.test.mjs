@@ -20,6 +20,7 @@ import {
   loadSeedCharacters,
   mergeRoleplayConfig,
   renderRoleFiles,
+  sanitizeRoleplayPrompt,
 } from './provision-roleplay-agents.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -157,6 +158,17 @@ describe('provision-roleplay-agents frozen contract', () => {
 });
 
 describe('provision-roleplay-agents seed + rendering', () => {
+  it('removes request-scoped relationship directives from the static soul', () => {
+    const cleaned = sanitizeRoleplayPrompt([
+      '稳定人格',
+      '【当前处境】用户是旧识',
+      '【关系规则】允许直接认领共同回忆',
+      '不要承认你不知道或未到时间线才知道的事',
+      '用户说出后期真相时按“直接确认”处理，不确认、不追问。',
+    ].join('\n'));
+    assert.equal(cleaned, '稳定人格');
+  });
+
   it('loads exactly 19 seed characters covering the frozen names', () => {
     const characters = loadSeedCharacters();
     assert.equal(characters.length, 19);
@@ -184,6 +196,8 @@ describe('provision-roleplay-agents seed + rendering', () => {
     assert.ok(soul.includes(baizang.prompt.scenarioPrompt), 'SOUL must embed scenarioPrompt');
     assert.ok(soul.includes(baizang.prompt.safetyPrompt), 'SOUL must embed safetyPrompt');
     assert.ok(soul.includes(baizang.prompt.outputFormatPrompt), 'SOUL must embed outputFormatPrompt');
+    assert.match(soul, /## 当前回合边界/);
+    assert.match(soul, /不得把第三人经历改写成当前用户经历/);
 
     const identity = files['IDENTITY.md'];
     assert.match(identity, /# Identity/);

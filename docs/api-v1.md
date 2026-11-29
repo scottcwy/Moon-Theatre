@@ -174,13 +174,18 @@ Authorization: Bearer <jwt>
   "modelTier": "standard",
   "clientMessageId": "miniapp-generated-id",
   "mode": "script",
-  "scriptId": "uuid"
+  "scriptId": "uuid",
+  "roleplayProfileId": "free_user",
+  "roleplayStoryTimeId": "opening_2000"
 }
 ```
 
 - `sessionId`: 可选；不提供时自动查找或创建活跃会话。
 - `mode` / `scriptId`: 可选（向后兼容旧客户端）。`mode=script` 时 `scriptId` 必填。若提供的 `mode`/`scriptId` 与已有 session 不匹配，返回 `error.code="session_scope_mismatch"`（`409`）。`mode=free` 时不可传 `scriptId`。无 `mode` 且无 `sessionId` 时（旧客户端），服务端自动推断为 script 模式。
+- `roleplayProfileId` / `roleplayStoryTimeId`: 可选的角色卡用户身份与剧情阶段选择。ZIP 角色卡支持的 Agent 未传时使用 `free_user` 与卡片 `default_story_time`。传入的 ID 必须存在于该角色卡，否则返回 `400`。选择随会话保存，后续请求不传时沿用会话选择；用已有 `sessionId` 传入不同选择会返回 `session_scope_mismatch`（`409`）。每个用户/角色/模式/剧本可按不同身份和阶段分别建立活跃会话。当前版本中没有 ZIP 角色卡数据的 Agent 不接受这两个字段。
 - `scriptId` 对应的剧本已下架时返回 `error.code="script_unavailable"`（`409`）。
+
+`roleplayProfileId` 与 `roleplayStoryTimeId` 只传入本轮匹配的用户关系、阶段事实和认知边界。稳定人格、会话历史和记忆由 FastClaw roleplay Agent 提供。角色运行数据来自 ZIP 的 `experience.profiles` 与 `experience.story_times`。程聿怀男女版这两部分配置相同，合并映射到当前单一 `role-chengyuhuai` Agent。
 
 响应事件示例：
 
@@ -225,6 +230,8 @@ unknown
 客户端心跳错误码（非服务端事件）：`stream_stalled`——15s 内无任何 chunk 且未收到 `done` 时客户端触发 `onError('stream_stalled')` 并中止请求（`requestTask.abort()`），stall 后不再送达 delta/done，客户端忽略迟到回调。
 
 角色 Agent 架构（`USE_ROLEPLAY_AGENTS=true`）下，FastClaw session 持有生成上下文与历史（含 compaction）；API 每轮只发动态上下文（system 动态 + 当前 user 消息），clean history 为 `[]`。API 发送完整请求头契约：`x-fastclaw-agent-id` / `x-fastclaw-user-id` / `x-fastclaw-session-key`（映射 `chat_sessions.id`）/ `x-fastclaw-scope` / `x-fastclaw-message-id`；回访留言另发 `x-fastclaw-no-persist: true`（`adapter.ts` L61-76）。关闭开关时保持旧链路：API 从数据库选取 `excluded_from_context=false` 的近期干净历史并组装 system prompt。
+
+`x-fastclaw-scope` 对角色 Agent 使用 `free` 或 `script:<scriptId>:profile:<profileId>`。自由模式固定为用户本人和 `free` scope，不接收原作用户身份或剧情阶段。剧本模式的 session 固定绑定 `scriptId`、用户身份和剧情阶段；FastClaw 会话与记忆按剧本身份分隔。`USER.md` 只保存跨模式的用户称呼和偏好，旧的 `shared/MEMORY.md` 不再注入。
 
 ### `GET /api/chat/characters`
 

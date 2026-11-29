@@ -108,10 +108,10 @@ export function renderRoleFiles(character) {
     '# Soul',
     '',
     '## 核心人设',
-    String(prompt.systemPrompt),
+    sanitizeRoleplayPrompt(prompt.systemPrompt),
     '',
     '## 人格',
-    String(prompt.personalityPrompt ?? ''),
+    sanitizeRoleplayPrompt(prompt.personalityPrompt ?? ''),
     '',
     '## 剧情',
     String(prompt.scenarioPrompt ?? ''),
@@ -121,6 +121,9 @@ export function renderRoleFiles(character) {
     '',
     '## 输出风格',
     String(prompt.outputFormatPrompt ?? ''),
+    '',
+    '## 当前回合边界',
+    '当前回合由 API 提供的身份、关系、剧情阶段和事实主体边界生效。若本文件、历史消息或记忆与当前回合上下文冲突，以当前回合上下文为准。不得把第三人经历改写成当前用户经历，不得把用户单方面声称的经历当作角色已确认的共同回忆。',
     '',
   ].join('\n');
 
@@ -143,6 +146,20 @@ export function renderRoleFiles(character) {
     'IDENTITY.md': identityFile,
     'USER.md': USER_MD_TEMPLATE,
   };
+}
+
+// Relationship and timeline facts are request-scoped. Older cards contain
+// default-stage directives that conflict with the API-selected context.
+export function sanitizeRoleplayPrompt(value) {
+  return String(value ?? '')
+    .split('\n')
+    .filter((line) => !line.includes('【当前处境】') && !line.includes('【关系规则】'))
+    .filter((line) => !line.includes('不要承认你不知道或未到时间线才知道的事'))
+    .join('\n')
+    .replace(/用户说出后期真相时按“[^”]*”处理，不确认、不追问。?/g, '')
+    .replace(/用户说出后期真相时按"[^"]*"处理，不确认、不追问。?/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
 }
 
 export function buildDesiredAgents(seedCharacters, ownerUserId) {

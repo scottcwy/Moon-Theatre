@@ -90,7 +90,7 @@ rtk curl -fsS https://api.yuemanlou.xyz/api/ready
 
 `/api/health` 只表示 API 进程存活。`/api/ready` 检查 API 进程、Postgres 连通（`select 1`，5 秒超时）、FastClaw 配置与 `/readyz`，以及 `FASTCLAW_AGENT_ID` 对应 Agent 的 runtime spec；任一检查失败返回 `503` 且 `status=not_ready`。业务聊天 Agent 若超过 `maxTokens=768`、`maxToolIterations` 不等于 `0`、`thinking` 不等于 `"off"`，或实际 `model` 不是 `siliconflow/deepseek-ai/DeepSeek-V4-Flash`，readiness 会返回 `503`。
 
-`USE_ROLEPLAY_AGENTS=true` 时，`/api/ready` 还以代码中的版本化清单 `packages/shared/src/roleplay-agents.json` 为准，校验全部角色行 `agent_id` 的完整稳定映射。当前版本固定 19 个 Agent；合法下架一个角色（保留 agent_id、status=inactive）不会导致全局 `503`。空 ID、重复 ID、未知 ID、数量不足或多出都会失败。`USE_ROLEPLAY_AGENTS=false` 时默认 Agent 也必须非 roleplay。
+`USE_ROLEPLAY_AGENTS` 默认为 `true`，聊天默认走一角色一个 FastClaw roleplay Agent。部署前须先运行角色 Agent provisioning，并确认 `/api/ready` 通过。Ready 按代码中的版本化清单 `packages/shared/src/roleplay-agents.json` 校验全部角色行 `agent_id` 的完整稳定映射。当前版本固定 19 个 Agent；合法下架一个角色（保留 agent_id、status=inactive）不会导致全局 `503`。空 ID、重复 ID、未知 ID、数量不足或多出都会失败。故障回退时可显式设 `USE_ROLEPLAY_AGENTS=false`，此时默认 Agent 也必须非 roleplay。
 
 管理页面要求 Basic 之外还有 `admin_session` cookie。使用白名单用户 JWT 调用 `POST /api/admin/session` 后浏览器才可读取管理数据；直接用共享 Basic 凭据访问 `/admin/**` 会返回 `401`。
 
@@ -221,7 +221,7 @@ rtk pnpm build:miniapp:prod
 
 > 注（fastclaw-disable-model-thinking 发布顺序）：FastClaw 新镜像（含 `thinking=off` 请求参数）必须先于 apps/api（含新 ready 校验）发布，并确认 agent 配置 `thinking="off"` 已生效（`GET /v1/agents/{id}/runtime-spec` 返回 `thinking=off`）；回滚顺序相反（先回 apps/api 再回 FastClaw 镜像与配置）。旧 FastClaw（runtime-spec 无 `thinking`）遇新 ready 校验会失败，属安全失败；新 FastClaw + 旧 apps/api 直接通过，属可接受（旧版无此要求），非回归。
 
-> 注（fastclaw-roleplay-agent-architecture 发布/回滚，2026-08-14）：下一架构版本（`docs/specs/2026-08-14-fastclaw-roleplay-agent-architecture-spec.md`，revision 4，冻结）上线顺序为：FastClaw 补丁（F1–F5/F7–F10）→ 脚本 provisioning 创建/更新当前版本的全部 roleplay agent（旧默认 agent 保留且保持非 roleplay）→ apps/api 切换（`USE_ROLEPLAY_AGENTS=false` 可一键回退）→ 小流量/全量。回滚顺序与第 6 节一致：**先 apps/api 再 FastClaw**——旧 FastClaw + 新 apps/api 时 `resolveAgent` 会静默回退默认/首个 agent 造成角色错乱，`/api/ready` 的完整 Agent 集合校验作为回滚窗口哨兵；发布/回滚前备份 FastClaw `fastclaw-data` 卷（见第 7 节）。
+> 注（fastclaw-roleplay-agent-architecture 发布/回滚，2026-08-14）：FastClaw 补丁（F1–F5/F7–F10）和角色 Agent provisioning 必须先完成，`/api/ready` 全量检查通过后再发布默认启用 roleplay 的 apps/api。旧默认 Agent 保留且保持非 roleplay。回滚时先将 apps/api 环境设为 `USE_ROLEPLAY_AGENTS=false`，再回滚 FastClaw；旧 FastClaw + 新 apps/api 时 `resolveAgent` 会静默回退默认/首个 Agent 造成角色错乱，`/api/ready` 的完整 Agent 集合校验作为哨兵。发布/回滚前备份 FastClaw `fastclaw-data` 卷（见第 7 节）。
 
 > 注（新增角色 Agent）：先向 `packages/shared/src/roleplay-agents.json` 与 `seedCharacters` 成对追加稳定的 `agentId`，再运行 `node scripts/provision-roleplay-agents.mjs --apply` 创建/同步 FastClaw Agent；确认 `/api/ready` 对新清单的每一项都通过后，才能发布对应 API。禁止先发布 API 或让 readiness 改为从数据库动态接受任意 Agent 集合，否则旧 FastClaw 缺项会在运行时静默回退到默认 Agent。
 

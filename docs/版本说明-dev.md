@@ -23,7 +23,7 @@
 ### 2.1 聊天模式：剧本模式 / 自由模式
 
 - `chat_mode` 枚举（`script` / `free`），`chat_sessions` 带 `mode` + `scriptId`，数据库级 CHECK：剧本模式必须绑定剧本，自由模式必须不绑定剧本。
-- 部分唯一索引：每个用户/角色在每种模式下最多一个 active 会话（自由模式按 user+character+mode；剧本模式额外按 scriptId）。
+- 部分唯一索引：每个用户/角色/聊天模式/剧本/角色卡 profile/阶段组合最多一个 active 会话；不同角色身份或剧情阶段可独立建会话。
 - 前端聊天页支持模式选择、`availableModes` / `lastUsedMode` / 开场问题（`starterQuestions` 按模式区分）。
 - 会话作用域防护：`getChatSessionScope` + `SessionScopeMismatchError` + `ScriptUnavailableError`，stream 层 `resolveRequestScope` 防止跨会话串扰。
 
