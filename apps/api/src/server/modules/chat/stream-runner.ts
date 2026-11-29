@@ -29,6 +29,8 @@ import {
 } from './index.js';
 import type { ChatMode, ChatSessionScope, RoleplaySessionSelection, Script } from './index.js';
 import { buildRoleplayContext, getRoleplayRuntimeCard, RoleplaySelectionError } from './roleplay-context.js';
+import type { RoleplayBoundaryContext } from './roleplay-context.js';
+import { checkRoleplayOutput, roleplayBoundaryRepairPrompt } from './roleplay-boundary.js';
 import { extractUserRecap } from './prompt-builder.js';
 import { createStreamingOutputCleaner, sanitizeAssistantOutput } from './output-sanitizer.js';
 import { classifyChatScopeNonBlocking, settleScopeWithinGrace, type ScopeClassification } from './scope-classifier.js';
@@ -102,6 +104,7 @@ interface ResolvedRequestScope {
   script: Script | null;
   roleplaySelection: RoleplaySessionSelection;
   roleplayContext: string | null;
+  roleplayBoundary: RoleplayBoundaryContext | null;
   roleplayScope: string | null;
 }
 
@@ -231,6 +234,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
             mode: scope.mode,
             scriptId: scope.scriptId,
             roleplayScope: scope.roleplayScope,
+            roleplayBoundary: scope.roleplayBoundary,
           });
         }
         return createPreparedGenerationResponse({
@@ -256,6 +260,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
           mode: scope.mode,
           scriptId: scope.scriptId,
           roleplayScope: scope.roleplayScope,
+          roleplayBoundary: scope.roleplayBoundary,
         });
       }
       case 'created': {
@@ -299,6 +304,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
             mode: scope.mode,
             scriptId: scope.scriptId,
             roleplayScope: scope.roleplayScope,
+            roleplayBoundary: scope.roleplayBoundary,
           });
         }
         return createPreparedGenerationResponse({
@@ -323,6 +329,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
           mode: scope.mode,
           scriptId: scope.scriptId,
           roleplayScope: scope.roleplayScope,
+          roleplayBoundary: scope.roleplayBoundary,
         });
       }
     }
@@ -370,7 +377,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
     userId,
     characterId,
     character,
-    { ...session, roleplayContext: scope.roleplayContext },
+    { ...session, roleplayContext: scope.roleplayContext, roleplayBoundary: scope.roleplayBoundary },
     cleanHistory,
     scope.script,
   );
@@ -397,6 +404,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
     mode: session.mode,
     scriptId: session.scriptId,
           roleplayScope: scope.roleplayScope,
+          roleplayBoundary: scope.roleplayBoundary,
   });
 }
 
@@ -423,6 +431,7 @@ async function resolveRequestScope(
         ? { profileId: roleplayContext?.profileId ?? null, storyTimeId: roleplayContext?.storyTimeId ?? null }
         : { profileId: profileId ?? null, storyTimeId: storyTimeId ?? null },
       roleplayContext: roleplayContext?.text ?? null,
+      roleplayBoundary: roleplayContext?.boundary ?? null,
       roleplayScope: roleplayContext?.scope ?? null,
     };
   };
@@ -545,6 +554,7 @@ async function createPreparedGenerationResponse(input: {
   mode: ChatMode;
   scriptId: string | null;
   roleplayScope?: string | null;
+  roleplayBoundary?: RoleplayBoundaryContext | null;
   generationSnapshot?: {
     modelTier: 'casual' | 'standard' | 'immersive';
     modelName: string;
@@ -558,6 +568,7 @@ async function createPreparedGenerationResponse(input: {
     mode: ChatMode;
     scriptId: string | null;
     roleplayScope?: string | null;
+    roleplayBoundary?: RoleplayBoundaryContext | null;
   };
 }): Promise<Response> {
   const snapshot = input.generationSnapshot;
@@ -573,6 +584,7 @@ async function createPreparedGenerationResponse(input: {
   const mode = snapshot ? snapshot.mode : input.mode;
   const scriptId = snapshot ? snapshot.scriptId : input.scriptId;
   const roleplayScope = snapshot?.roleplayScope ?? input.roleplayScope;
+  const roleplayBoundary = snapshot?.roleplayBoundary ?? input.roleplayBoundary;
 
   if (typeof ensureGenerationAttempt === 'function') {
     await ensureGenerationAttempt(input.userMessageId, input.generationAttempt, pointsPerCall);
@@ -631,6 +643,7 @@ async function createPreparedGenerationResponse(input: {
     mode,
     scriptId,
     roleplayScope: input.roleplayScope,
+    roleplayBoundary: roleplayBoundary ?? null,
   });
 }
 
@@ -638,7 +651,7 @@ async function buildPromptContext(
   userId: string,
   characterId: string,
   character: NonNullable<Awaited<ReturnType<typeof getCharacterWithPrompts>>>,
-  scope: Pick<ResolvedRequestScope, 'mode' | 'scriptId' | 'roleplayContext'>,
+  scope: Pick<ResolvedRequestScope, 'mode' | 'scriptId' | 'roleplayContext' | 'roleplayBoundary'>,
   cleanHistory: Array<{ role: 'user' | 'assistant'; content: string }>,
   script: Script | null,
 ): Promise<{ systemPrompt: string; scriptTitle?: string; worldSetting?: string }> {
@@ -870,6 +883,7 @@ function createGenerationResponse(input: {
   mode: ChatMode;
   scriptId: string | null;
   roleplayScope?: string | null;
+  roleplayBoundary?: RoleplayBoundaryContext | null;
 }): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -918,7 +932,9 @@ function createGenerationResponse(input: {
             const cleanedChunk = streamingCleaner.push(event.content);
             if (cleanedChunk) {
               sentContent += cleanedChunk;
-              safeEnqueue(controller, encoder.encode(JSON.stringify({ type: 'delta', content: cleanedChunk }) + '\n'));
+              if (!input.roleplayBoundary) {
+                safeEnqueue(controller, encoder.encode(JSON.stringify({ type: 'delta', content: cleanedChunk }) + '\n'));
+              }
             }
           } else if (event.type === 'done') {
             usedFallback = event.fallback;
@@ -953,6 +969,54 @@ function createGenerationResponse(input: {
           }
         }
         generationMs = Date.now() - generationStartedAt;
+
+        let boundaryFallback = false;
+        if (input.roleplayBoundary) {
+          const initial = sanitizeAssistantOutput(fullContent);
+          if (!checkRoleplayOutput(initial.text, input.roleplayBoundary).valid) {
+            let retryText = '';
+            const repairSystemPrompt = `${input.systemPrompt}\n\n${roleplayBoundaryRepairPrompt(input.roleplayBoundary)}`;
+            const repairMessages = input.messages.map((message, index) => index === 0 && message.role === 'system'
+              ? { ...message, content: repairSystemPrompt }
+              : message);
+            try {
+              for await (const event of streamChat(
+                repairSystemPrompt,
+                input.userMessage,
+                {
+                  messages: repairMessages,
+                  agentId: input.agentId ?? undefined,
+                  userId: input.userId,
+                  sessionId: input.sessionId,
+                  scope: input.roleplayScope ?? 'free',
+                  ...(input.clientMessageId ? { messageId: input.clientMessageId } : {}),
+                },
+              )) {
+                if (event.type === 'delta') retryText += event.content;
+                if (event.type === 'done') {
+                  usedFallback = event.fallback;
+                  actualModel = event.actualModel;
+                  break;
+                }
+              }
+            } catch {
+              retryText = '';
+            }
+            const retrySanitized = sanitizeAssistantOutput(retryText);
+            if (retrySanitized.text && checkRoleplayOutput(retrySanitized.text, input.roleplayBoundary).valid) {
+              fullContent = retryText;
+              sentContent = retrySanitized.text;
+            } else {
+              boundaryFallback = true;
+              sentContent = input.roleplayBoundary.mode === 'free'
+                ? '我们之间的事，还是从此刻说起吧。你愿意先告诉我，今天最想聊什么吗？'
+                : '这段往事我不想凭空替你认下。你愿意告诉我，你说的是哪一件事吗？';
+            }
+          } else {
+            sentContent = initial.text;
+          }
+          safeEnqueue(controller, encoder.encode(JSON.stringify({ type: 'delta', content: sentContent }) + '\n'));
+        }
 
         const moderationStartedAt = Date.now();
         const sanitizerResult = sanitizeAssistantOutput(fullContent, {
@@ -1052,12 +1116,12 @@ function createGenerationResponse(input: {
 
         const outputCheck = await checkOutput(sentContent, input.sessionId);
         const blocked = outputCheck.blocked;
-        const finalContent = blocked ? '回复触发了安全机制，该消息已被替换。' : cleanedText;
+        const finalContent = blocked ? '回复触发了安全机制，该消息已被替换。' : boundaryFallback ? sentContent : cleanedText;
         const finalMood = blocked ? null : (mood ?? 'neutral');
         moderationMs = Date.now() - moderationStartedAt;
 
         const saveStartedAt = Date.now();
-        if (blocked || isOutOfScope || usedFallback) {
+        if (blocked || isOutOfScope || usedFallback || boundaryFallback) {
           const refundResult = await refundGenerationAttempt(input);
           if (!refundResult) {
             throw new Error('refund_pending');
@@ -1077,9 +1141,9 @@ function createGenerationResponse(input: {
             characterId: input.characterId,
             modelTier: input.modelTier,
             modelName: usedFallback ? 'fallback' : (actualModel ?? 'unknown'),
-            walletTransactionId: blocked || isOutOfScope || usedFallback ? null : input.walletTransactionId,
-            status: usedFallback ? 'failed' : blocked ? 'filtered' : isOutOfScope ? 'out_of_scope' : 'success',
-            pointsConsumed: blocked || isOutOfScope || usedFallback ? 0 : input.pointsPerCall,
+            walletTransactionId: blocked || isOutOfScope || usedFallback || boundaryFallback ? null : input.walletTransactionId,
+            status: usedFallback ? 'failed' : boundaryFallback ? 'filtered' : blocked ? 'filtered' : isOutOfScope ? 'out_of_scope' : 'success',
+            pointsConsumed: blocked || isOutOfScope || usedFallback || boundaryFallback ? 0 : input.pointsPerCall,
             ...(sanitizerResult.jsonBlockStripped ? { errorCode: 'output_json_block' } : {}),
             ...(usedFallback ? { errorCode: 'fastclaw_fallback' } : {}),
           },
@@ -1099,7 +1163,7 @@ function createGenerationResponse(input: {
           mode: input.mode,
           scriptId: input.scriptId,
         };
-        const effects = blocked || isOutOfScope || usedFallback
+        const effects = blocked || isOutOfScope || usedFallback || boundaryFallback
           ? { bond: null, unlockedAchievements: [], unlockedTitles: [] }
           : config.chatEffectsAsyncEnabled
             ? scheduleChatCompletionEffects(effectContext)

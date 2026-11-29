@@ -98,6 +98,7 @@ describe('buildRoleplayContext', () => {
     expect(result?.text).not.toContain('2000 年初见');
     expect(result?.storyTimeId).toBe('opening_2000');
     expect(result?.scope).toBe('free');
+    expect(result?.boundary.forbiddenPhrases).toContain('黛利拉');
   });
 
   it('rejects an original-character profile in free mode', () => {

@@ -27,6 +27,17 @@ export interface ResolvedRoleplayContext {
   scope: string;
   mode: 'script' | 'free';
   text: string;
+  boundary: RoleplayBoundaryContext;
+}
+
+export interface RoleplayBoundaryContext {
+  mode: 'script' | 'free';
+  currentProfileLabel: string;
+  storyTimeLabel: string;
+  thirdPartyLabels: string[];
+  hasNotMetAtStage: boolean;
+  allowedFacts: string[];
+  forbiddenPhrases: string[];
 }
 
 interface RoleplayRuntimePackage {
@@ -83,6 +94,21 @@ export function buildRoleplayContext(
       storyTimeId: storyTime.id,
       scope: 'free',
       mode,
+      boundary: {
+        mode,
+        currentProfileLabel: profile.label,
+        storyTimeLabel: storyTime.label,
+        thirdPartyLabels: card.profiles
+          .filter((item) => item.id !== 'free_user')
+          .map((item) => item.label)
+          .filter(Boolean),
+        hasNotMetAtStage: false,
+        allowedFacts: [],
+        forbiddenPhrases: card.profiles
+          .filter((item) => item.id !== 'free_user')
+          .flatMap((item) => [item.label, item.relation ?? '', item.rules ?? ''])
+          .filter((value) => value.trim().length >= 2),
+      },
       text: [
         '【本轮上下文优先级】本轮上下文只服从当前请求明确给出的身份、关系和阶段事实。固定角色卡、历史消息和记忆中的冲突内容不得覆盖本区块。',
         '【自由聊天状态】',
@@ -129,5 +155,26 @@ export function buildRoleplayContext(
     scope: `script:${scopeScriptId}:profile:${profile.id}`,
     mode,
     text: sections.join('\n'),
+    boundary: {
+      mode,
+      currentProfileLabel: profile.label,
+      storyTimeLabel: storyTime.label,
+      thirdPartyLabels: otherNamedProfiles,
+      hasNotMetAtStage,
+      allowedFacts: [
+        storyTime.rules,
+        stageRelation,
+        stageRules,
+        ...(!hasStageRelation ? [profile.relation, profile.rules] : []),
+      ].filter((value): value is string => Boolean(value)),
+      forbiddenPhrases: [
+        ...card.story_times
+          .slice(Math.max(0, card.story_times.findIndex((item) => item.id === storyTime.id) + 1))
+          .flatMap((item) => [item.label, item.rules ?? '']),
+        ...(mode === 'script' ? [] : card.profiles
+          .filter((item) => item.id !== 'free_user')
+          .flatMap((item) => [item.relation ?? '', item.rules ?? ''])),
+      ].filter((value) => value.trim().length >= 6),
+    },
   };
 }

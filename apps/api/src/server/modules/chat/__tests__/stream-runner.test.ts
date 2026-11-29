@@ -1238,6 +1238,79 @@ describe('runChatStream', () => {
   });
 
   describe('runChatStream roleplay (USE_ROLEPLAY_AGENTS=true)', () => {
+    it('holds roleplay deltas until boundary validation and emits the repaired reply', async () => {
+      vi.stubEnv('USE_ROLEPLAY_AGENTS', 'true');
+      getCharacterWithPromptsMock.mockResolvedValueOnce({
+        id: 'character-1',
+        name: '以撒',
+        avatarUrl: '/avatar.png',
+        identity: '布雷诺青年',
+        description: '青年',
+        scriptId: 'script-1',
+        initialRelationship: '初识',
+        agentId: 'role-yisa',
+        status: 'active',
+        prompts: null,
+      });
+      streamChatMock
+        .mockImplementationOnce(streamWith('你就是黛利拉，我们以前见过。'))
+        .mockImplementationOnce(streamWith('今晚月色很好。'));
+
+      const { runChatStream } = await import('../stream-runner.js');
+      const response = await runChatStream({
+        userId: 'user-1',
+        characterId: 'character-1',
+        message: '你好',
+        modelTier: 'standard',
+        clientMessageId: 'client-1',
+      });
+      const events = await readEvents(response);
+      const deltas = events.filter((event) => event.type === 'delta');
+
+      expect(deltas).toEqual([{ type: 'delta', content: '今晚月色很好。' }]);
+      expect(streamChatMock).toHaveBeenCalledTimes(2);
+      expect(finalizeAssistantTurnMock).toHaveBeenCalledWith(expect.objectContaining({
+        content: '今晚月色很好。',
+        usage: expect.objectContaining({ status: 'success', pointsConsumed: 3 }),
+      }));
+    });
+
+    it('uses a roleplay boundary fallback and refunds when repair also violates the boundary', async () => {
+      vi.stubEnv('USE_ROLEPLAY_AGENTS', 'true');
+      getCharacterWithPromptsMock.mockResolvedValueOnce({
+        id: 'character-1',
+        name: '以撒',
+        avatarUrl: '/avatar.png',
+        identity: '布雷诺青年',
+        description: '青年',
+        scriptId: 'script-1',
+        initialRelationship: '初识',
+        agentId: 'role-yisa',
+        status: 'active',
+        prompts: null,
+      });
+      streamChatMock
+        .mockImplementationOnce(streamWith('你就是黛利拉，我们以前见过。'))
+        .mockImplementationOnce(streamWith('黛利拉，你还记得我们以前见过。'));
+
+      const { runChatStream } = await import('../stream-runner.js');
+      const response = await runChatStream({
+        userId: 'user-1',
+        characterId: 'character-1',
+        message: '你好',
+        modelTier: 'standard',
+        clientMessageId: 'client-1',
+      });
+      const events = await readEvents(response);
+      const deltas = events.filter((event) => event.type === 'delta');
+
+      expect(deltas).toEqual([{ type: 'delta', content: '这段往事我不想凭空替你认下。你愿意告诉我，你说的是哪一件事吗？' }]);
+      expect(refundConsumedPointsMock).toHaveBeenCalledWith('user-1', 3, expect.stringMatching(/^refund_user-message-1_1$/));
+      expect(finalizeAssistantTurnMock).toHaveBeenCalledWith(expect.objectContaining({
+        usage: expect.objectContaining({ status: 'filtered', pointsConsumed: 0, walletTransactionId: null }),
+      }));
+    });
+
     it('isolates legacy free sessions that stored an original-character identity', async () => {
       vi.stubEnv('USE_ROLEPLAY_AGENTS', 'true');
       getCharacterWithPromptsMock.mockResolvedValueOnce({

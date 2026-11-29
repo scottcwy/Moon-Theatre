@@ -29,6 +29,15 @@ export type ChatGenerationSnapshot = {
   mode: 'script' | 'free';
   scriptId: string | null;
   roleplayScope?: string | null;
+  roleplayBoundary?: {
+    mode: 'script' | 'free';
+    currentProfileLabel: string;
+    storyTimeLabel: string;
+    thirdPartyLabels: string[];
+    hasNotMetAtStage: boolean;
+    allowedFacts: string[];
+    forbiddenPhrases: string[];
+  } | null;
 };
 
 export const users = pgTable('users', {
