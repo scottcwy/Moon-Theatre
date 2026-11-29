@@ -112,14 +112,13 @@ type userContext struct {
 	turnCount int
 }
 
-// scopeKey maps a validated F1 scope to the agent_files namespace used by
-// F7: "free" (or empty) -> "shared", "script:<id>" -> "script_<id>".
+// scopeKey maps a validated roleplay scope to the isolated session namespace.
 func scopeKey(scope string) string {
 	if scope == "" || scope == "free" {
-		return "shared"
+		return "free"
 	}
 	if strings.HasPrefix(scope, "script:") {
-		return "script_" + strings.TrimPrefix(scope, "script:")
+		return "script_" + strings.ReplaceAll(strings.TrimPrefix(scope, "script:"), ":", "_")
 	}
 	return scope
 }

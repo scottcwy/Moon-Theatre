@@ -141,10 +141,10 @@ func newRoleplayManagerWithStores(t *testing.T, prov provider.Provider, mem Memo
 
 func TestScopeKeyMapping(t *testing.T) {
 	cases := map[string]string{
-		"free":                "shared",
-		"":                    "shared",
-		"script:abc":          "script_abc",
-		"script:role-baizang": "script_role-baizang",
+		"free":                          "free",
+		"":                              "free",
+		"script:abc:profile:x":          "script_abc_profile_x",
+		"script:role-baizang:profile:a": "script_role-baizang_profile_a",
 	}
 	for in, want := range cases {
 		if got := scopeKey(in); got != want {

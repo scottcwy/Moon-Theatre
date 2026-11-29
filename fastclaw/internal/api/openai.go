@@ -69,7 +69,7 @@ type completionUsage struct {
 
 // Header contract (F1): x-fastclaw-user-id identifies the chatter (falls
 // back to the agent owner for non-roleplay agents), x-fastclaw-scope selects
-// the memory namespace (free | script:<scriptId>), x-fastclaw-message-id
+// the memory namespace (free | script:<scriptId>:profile:<profileId>), x-fastclaw-message-id
 // carries the product clientMessageId for session-level dedup (F9).
 const (
 	fastClawUserIDHeader    = "x-fastclaw-user-id"
@@ -83,7 +83,7 @@ const (
 // is deliberately narrow to block path injection and cross-script chatter.
 var (
 	userIDRe      = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	scopeScriptRe = regexp.MustCompile(`^script:[A-Za-z0-9_-]{1,64}$`)
+	scopeScriptRe = regexp.MustCompile(`^script:[A-Za-z0-9_-]{1,64}:profile:[A-Za-z0-9_-]{1,64}$`)
 )
 
 const userIDMaxLen = 64
@@ -108,7 +108,7 @@ func (s *Server) resolveUserAndScope(ag *agent.Agent, space *UserSpaceView, r *h
 			return "", "", "x-fastclaw-user-id is required for roleplay agents (non-empty, <=64 chars, [A-Za-z0-9_-])"
 		}
 		if !validScope(scope) {
-			return "", "", "x-fastclaw-scope is required for roleplay agents (free | script:<scriptId>, scriptId 1-64 chars [A-Za-z0-9_-])"
+			return "", "", "x-fastclaw-scope is required for roleplay agents (free | script:<scriptId>:profile:<profileId>)"
 		}
 		return userID, scope, ""
 	}

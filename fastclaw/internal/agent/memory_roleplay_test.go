@@ -67,7 +67,7 @@ func TestAutoPersistRoutesByFrozenSchemaScriptMode(t *testing.T) {
 	memStore := newFakeUserMemStore()
 	prov := &jsonProvider{content: `{"user_info":["用户自称「白藏」。","用户喜欢「草莓」","用户是设计师"],"relationship":["用户信任角色"],"story":["用户提到剧情：「鸟居附近有线索」"]}`}
 	mem := NewMemoryWithStoreForUser(t.TempDir(), memStore, "u_alice", "agt_rp")
-	mem.SetScope("script:role-baizang")
+	mem.SetScope("script:moon-tower:profile:free_user")
 
 	AutoPersistMemory(context.Background(), mem, prov, "model", "off", []provider.Message{
 		{Role: "system", Content: "你是白藏"},
@@ -79,16 +79,7 @@ func TestAutoPersistRoutesByFrozenSchemaScriptMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("USER.md missing: %v", err)
 	}
-	shared, err := memStore.GetWorkspaceFile(context.Background(), "agt_rp", "u_alice", "shared/MEMORY.md")
-	if err != nil {
-		t.Fatalf("shared/MEMORY.md missing: %v", err)
-	}
-	script, err := memStore.GetWorkspaceFile(context.Background(), "agt_rp", "u_alice", "script_role-baizang/MEMORY.md")
-	if err != nil {
-		t.Fatalf("script_role-baizang/MEMORY.md missing: %v", err)
-	}
-
-	userS, sharedS, scriptS := string(user), string(shared), string(script)
+	userS := string(user)
 	for _, want := range []string{"白藏", "草莓"} {
 		if !strings.Contains(userS, want) {
 			t.Errorf("USER.md missing %q:\n%s", want, userS)
@@ -97,16 +88,8 @@ func TestAutoPersistRoutesByFrozenSchemaScriptMode(t *testing.T) {
 	if strings.Contains(userS, "设计师") {
 		t.Errorf("USER.md must not hold non-profile user_info (设计师):\n%s", userS)
 	}
-	for _, want := range []string{"设计师", "信任"} {
-		if !strings.Contains(sharedS, want) {
-			t.Errorf("shared/MEMORY.md missing %q:\n%s", want, sharedS)
-		}
-	}
-	if strings.Contains(sharedS, "鸟居") {
-		t.Errorf("shared/MEMORY.md must not hold story facts:\n%s", sharedS)
-	}
-	if !strings.Contains(scriptS, "鸟居") {
-		t.Errorf("script memory missing story fact:\n%s", scriptS)
+	if _, err := memStore.GetWorkspaceFile(context.Background(), "agt_rp", "u_alice", "script_moon-tower/profile_free_user/MEMORY.md"); err == nil {
+		t.Error("AutoPersist must not persist unconfirmed profile, relationship, or story candidates")
 	}
 	// Only user messages may feed the extractor (F5).
 	if strings.Contains(prov.prompt, "我记住了你是设计师") {
@@ -165,18 +148,11 @@ func TestAutoPersistFreeModeDropsStory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("USER.md missing: %v", err)
 	}
-	shared, err := memStore.GetWorkspaceFile(context.Background(), "agt_rp", "u_bob", "shared/MEMORY.md")
-	if err != nil {
-		t.Fatalf("shared/MEMORY.md missing: %v", err)
-	}
 	if !strings.Contains(string(user), "阿茶") || !strings.Contains(string(user), "草莓") {
 		t.Errorf("USER.md missing profile facts:\n%s", user)
 	}
-	if !strings.Contains(string(shared), "设计师") {
-		t.Errorf("shared/MEMORY.md missing non-profile user_info:\n%s", shared)
-	}
-	if strings.Contains(string(shared), "北门") {
-		t.Errorf("free mode must drop story facts (no script file, no shared leak):\n%s", shared)
+	if _, err := memStore.GetWorkspaceFile(context.Background(), "agt_rp", "u_bob", "free/MEMORY.md"); err == nil {
+		t.Error("free mode must not persist non-profile user_info or story candidates")
 	}
 	if _, err := memStore.GetWorkspaceFile(context.Background(), "agt_rp", "u_bob", "script_/MEMORY.md"); err == nil {
 		t.Error("free mode must not create any script memory file")
@@ -216,14 +192,14 @@ func TestMemoryScopeFileRouting(t *testing.T) {
 		t.Fatalf("legacy LoadMemory = %q", got)
 	}
 
-	// Free scope: shared/MEMORY.md.
+	// Free scope has a mode-isolated MEMORY.md.
 	free := NewMemoryWithStoreForUser(t.TempDir(), memStore, "u_free", "agt")
 	free.SetScope("free")
 	if err := free.SaveMemory("free shared memory"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := memStore.GetWorkspaceFile(context.Background(), "agt", "u_free", "shared/MEMORY.md"); err != nil {
-		t.Fatalf("free SaveMemory did not write shared/MEMORY.md: %v", err)
+	if _, err := memStore.GetWorkspaceFile(context.Background(), "agt", "u_free", "free/MEMORY.md"); err != nil {
+		t.Fatalf("free SaveMemory did not write free/MEMORY.md: %v", err)
 	}
 	if _, err := memStore.GetWorkspaceFile(context.Background(), "agt", "u_free", "MEMORY.md"); err == nil {
 		t.Fatal("free SaveMemory must not write bare MEMORY.md")
@@ -239,26 +215,65 @@ func TestMemoryScopeFileRouting(t *testing.T) {
 		t.Fatal("free mode must not create a script memory file")
 	}
 
-	// Script scope: shared + script_<id>/MEMORY.md, LoadMemory joins both.
+	// Script scope stores facts by script and selected profile.
 	script := NewMemoryWithStoreForUser(t.TempDir(), memStore, "u_script", "agt")
-	script.SetScope("script:role-x")
+	script.SetScope("script:role-x:profile:profile-a")
 	if err := script.SaveMemory("shared base"); err != nil {
 		t.Fatal(err)
 	}
-	if err := script.SaveScriptMemory("story fact"); err != nil {
+	if err := script.SaveScriptMemory("shared base\nstory fact"); err != nil {
 		t.Fatal(err)
 	}
-	if got := script.LoadMemory(); !strings.Contains(got, "shared base") || !strings.Contains(got, "story fact") {
-		t.Fatalf("script LoadMemory should join shared + script, got:\n%s", got)
+	if got := script.LoadMemory(); !strings.Contains(got, "story fact") || !strings.Contains(got, "shared base") {
+		t.Fatalf("script LoadMemory should return active profile memory, got:\n%s", got)
+	}
+	if _, err := memStore.GetWorkspaceFile(context.Background(), "agt", "u_script", "script_role-x/profile_profile-a/MEMORY.md"); err != nil {
+		t.Fatalf("profile memory missing: %v", err)
 	}
 	if _, err := memStore.GetWorkspaceFile(context.Background(), "agt", "u_script", "MEMORY.md"); err == nil {
 		t.Fatal("script scope must not write bare MEMORY.md")
 	}
-	if got := script.LoadSharedMemory(); got != "shared base" {
-		t.Fatalf("LoadSharedMemory = %q, want only shared", got)
+	if got := script.LoadSharedMemory(); got != "shared base\nstory fact" {
+		t.Fatalf("LoadSharedMemory = %q, want active profile memory", got)
 	}
-	if got := script.LoadScriptMemory(); got != "story fact" {
+	if got := script.LoadScriptMemory(); got != "shared base\nstory fact" {
 		t.Fatalf("LoadScriptMemory = %q", got)
+	}
+}
+
+func TestRoleplayMemoryIsolatedByModeAndProfile(t *testing.T) {
+	store := newFakeUserMemStore()
+	free := NewMemoryWithStoreForUser(t.TempDir(), store, "u", "agt")
+	free.SetScope("free")
+	if err := free.SaveMemory("free relationship"); err != nil {
+		t.Fatal(err)
+	}
+
+	profileA := NewMemoryWithStoreForUser(t.TempDir(), store, "u", "agt")
+	profileA.SetScope("script:moon-tower:profile:dailila")
+	if err := profileA.SaveMemory("Delilah relationship"); err != nil {
+		t.Fatal(err)
+	}
+
+	profileB := NewMemoryWithStoreForUser(t.TempDir(), store, "u", "agt")
+	profileB.SetScope("script:moon-tower:profile:miao_hongmo")
+	if err := profileB.SaveMemory("Miao relationship"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, check := range []struct {
+		mem    *Memory
+		want   string
+		absent string
+	}{
+		{free, "free relationship", "Delilah relationship"},
+		{profileA, "Delilah relationship", "Miao relationship"},
+		{profileB, "Miao relationship", "Delilah relationship"},
+	} {
+		got := check.mem.LoadMemory()
+		if !strings.Contains(got, check.want) || strings.Contains(got, check.absent) {
+			t.Errorf("scope %q loaded unrelated memory: %q", check.mem.scope, got)
+		}
 	}
 }
 

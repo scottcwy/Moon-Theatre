@@ -69,13 +69,13 @@ func TestValidUserIDGrammar(t *testing.T) {
 }
 
 func TestValidScopeGrammar(t *testing.T) {
-	valid := []string{"free", "script:role-baizang", "script:a", "script:" + strings.Repeat("s", 64)}
+	valid := []string{"free", "script:role-baizang:profile:free_user", "script:a:profile:x", "script:" + strings.Repeat("s", 64) + ":profile:" + strings.Repeat("p", 64)}
 	for _, s := range valid {
 		if !validScope(s) {
 			t.Errorf("validScope(%q) = false, want true", s)
 		}
 	}
-	invalid := []string{"", "free ", "script:", "script:../etc", "script:a b", "script:中文", "SCRIPT:free", "script:" + strings.Repeat("s", 65)}
+	invalid := []string{"", "free ", "script:", "script:../etc:profile:x", "script:a b:profile:x", "script:中文:profile:x", "SCRIPT:free", "script:" + strings.Repeat("s", 65) + ":profile:x", "script:a"}
 	for _, s := range invalid {
 		if validScope(s) {
 			t.Errorf("validScope(%q) = true, want false", s)
@@ -112,7 +112,7 @@ func TestRoleplayGateAcceptsValidHeaders(t *testing.T) {
 	server := newRoleplayTestServer(t, true)
 	rec := doChatCompletionRequest(t, server, map[string]string{
 		"x-fastclaw-user-id": "u_abc",
-		"x-fastclaw-scope":   "script:role-baizang",
+		"x-fastclaw-scope":   "script:role-baizang:profile:free_user",
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())

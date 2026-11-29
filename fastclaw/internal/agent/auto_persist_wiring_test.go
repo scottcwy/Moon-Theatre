@@ -18,20 +18,18 @@ func waitForAutoPersistWrites(t *testing.T, mem *fakeUserMemStore, agentID, user
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := mem.GetWorkspaceFile(context.Background(), agentID, userID, "USER.md"); err == nil {
-			if _, err := mem.GetWorkspaceFile(context.Background(), agentID, userID, "shared/MEMORY.md"); err == nil {
-				return
-			}
+			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("auto-persist did not write USER.md/shared/MEMORY.md within deadline")
+	t.Fatal("auto-persist did not write USER.md within deadline")
 }
 
 // TestRoleplayAutoPersistWiredThroughManager is the P0 production-path
 // regression: a roleplay agent built by NewManager (the same path
 // loadUserSpace uses) must carry memoryCfg.AutoPersist from the resolved
 // config, and runPostTurn must actually call AutoPersistMemory — writing
-// USER.md / shared/MEMORY.md — once the per-user turn counter hits the
+// USER.md / free/MEMORY.md — once the per-user turn counter hits the
 // every-5-turns threshold.
 func TestRoleplayAutoPersistWiredThroughManager(t *testing.T) {
 	memStore := newFakeUserMemStore()
@@ -88,12 +86,8 @@ func TestRoleplayAutoPersistWiredThroughManager(t *testing.T) {
 			t.Errorf("USER.md missing %q:\n%s", want, user)
 		}
 	}
-	shared, err := memStore.GetWorkspaceFile(context.Background(), "agt_rp", "u_alice", "shared/MEMORY.md")
-	if err != nil {
-		t.Fatalf("shared/MEMORY.md missing after 5th turn: %v", err)
-	}
-	if !strings.Contains(string(shared), "信任") {
-		t.Errorf("shared/MEMORY.md missing relationship fact:\n%s", shared)
+	if _, err := memStore.GetWorkspaceFile(context.Background(), "agt_rp", "u_alice", "free/MEMORY.md"); err == nil {
+		t.Fatal("AutoPersist must not create free/MEMORY.md for unconfirmed facts")
 	}
 }
 
@@ -202,11 +196,7 @@ func TestRoleplayAutoPersistSurvivesCanceledRequestCtx(t *testing.T) {
 	if !strings.Contains(string(user), "草莓") {
 		t.Errorf("USER.md missing fact written under canceled ctx:\n%s", user)
 	}
-	shared, err := memStore.GetWorkspaceFile(context.Background(), "agt_rp", "u_alice", "shared/MEMORY.md")
-	if err != nil {
-		t.Fatalf("shared/MEMORY.md missing after canceled request ctx: %v", err)
-	}
-	if !strings.Contains(string(shared), "信任") {
-		t.Errorf("shared/MEMORY.md missing relationship fact written under canceled ctx:\n%s", shared)
+	if _, err := memStore.GetWorkspaceFile(context.Background(), "agt_rp", "u_alice", "free/MEMORY.md"); err == nil {
+		t.Fatal("AutoPersist must not persist relationship facts under canceled ctx")
 	}
 }

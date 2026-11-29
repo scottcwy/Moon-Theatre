@@ -32,9 +32,9 @@ type Memory struct {
 	store     MemoryStore
 	userID    string
 	agentID   string
-	// scope is the roleplay memory scope (F7): "" (legacy), "free", or
-	// "script:<id>". It selects the agent_files filename namespace
-	// (shared/MEMORY.md vs script_<id>/MEMORY.md) for roleplay agents.
+	// scope is the roleplay memory scope: "" (legacy), "free", or
+	// "script:<id>:profile:<id>". It keeps relationship and story memory inside
+	// the active mode, script and character identity.
 	scope string
 	// userLock serializes AutoPersist read-modify-write on USER.md for one
 	// chatter across all scope instances (F7 P0). The agent shares one
@@ -80,14 +80,16 @@ func (m *Memory) memoryPath() string {
 	return filepath.Join(m.workspace, memoryFilename)
 }
 
-// sharedMemoryFile returns the agent_files filename that holds shared
-// long-term memory (F7): legacy agents keep the bare MEMORY.md row;
-// roleplay free/script scopes use shared/MEMORY.md.
+// sharedMemoryFile returns the active scope's memory filename. USER.md is
+// the only cross-mode profile file for roleplay agents.
 func (m *Memory) sharedMemoryFile() string {
 	if m.scope == "" {
 		return memoryFilename
 	}
-	return "shared/" + memoryFilename
+	if m.isScriptScope() {
+		return m.scriptMemoryFile()
+	}
+	return "free/" + memoryFilename
 }
 
 // scriptMemoryFile returns the agent_files filename for script-scoped
@@ -96,7 +98,11 @@ func (m *Memory) scriptMemoryFile() string {
 	if !strings.HasPrefix(m.scope, "script:") {
 		return ""
 	}
-	return "script_" + strings.TrimPrefix(m.scope, "script:") + "/" + memoryFilename
+	parts := strings.Split(strings.TrimPrefix(m.scope, "script:"), ":profile:")
+	if len(parts) == 2 {
+		return "script_" + parts[0] + "/profile_" + parts[1] + "/" + memoryFilename
+	}
+	return "script_" + parts[0] + "/" + memoryFilename
 }
 
 // isScriptScope reports whether this memory instance is script-scoped.
@@ -122,8 +128,8 @@ func (m *Memory) historyPath() string {
 }
 
 // LoadMemory reads the long-term memory visible to the system prompt.
-// Legacy scope: the single MEMORY.md row. Free scope: shared/MEMORY.md.
-// Script scope: shared/MEMORY.md + script_<id>/MEMORY.md (F7).
+// Legacy scope: the single MEMORY.md row. Free scope: free/MEMORY.md.
+// Script scope: script_<id>/profile_<id>/MEMORY.md.
 func (m *Memory) LoadMemory() string {
 	if m.store != nil {
 		if m.scope == "" {
@@ -154,21 +160,20 @@ func (m *Memory) LoadMemory() string {
 	return string(data)
 }
 
-// memoryFiles lists the agent_files rows that hold long-term memory for
-// the current scope (F7 routing table).
+// memoryFiles lists only the active mode/script/profile memory. User
+// preferences are loaded separately from USER.md.
 func (m *Memory) memoryFiles() []string {
 	if m.scope == "" {
 		return []string{memoryFilename}
 	}
 	if m.isScriptScope() {
-		return []string{m.sharedMemoryFile(), m.scriptMemoryFile()}
+		return []string{m.scriptMemoryFile()}
 	}
 	return []string{m.sharedMemoryFile()}
 }
 
-// LoadSharedMemory reads only the shared long-term memory row (used by
-// AutoPersist when appending user_info / relationship facts, so script
-// story content never gets re-appended into shared).
+// LoadSharedMemory retains its legacy name but reads the active scope's
+// memory file for AutoPersist read-modify-write.
 func (m *Memory) LoadSharedMemory() string {
 	if m.store != nil {
 		if m.scope == "" {
@@ -187,7 +192,7 @@ func (m *Memory) LoadSharedMemory() string {
 	return string(data)
 }
 
-// LoadScriptMemory reads only the script-scoped story memory row. Returns
+// LoadScriptMemory reads only the current script/profile memory row. Returns
 // "" in free/legacy modes (no script file exists there).
 func (m *Memory) LoadScriptMemory() string {
 	if !m.isScriptScope() {
@@ -203,8 +208,7 @@ func (m *Memory) LoadScriptMemory() string {
 	return string(data)
 }
 
-// SaveMemory overwrites the shared long-term memory (F7: shared/MEMORY.md
-// for roleplay scopes, MEMORY.md for legacy).
+// SaveMemory overwrites the active scope's memory file.
 func (m *Memory) SaveMemory(content string) error {
 	if m.store != nil {
 		if m.scope == "" {
@@ -216,9 +220,7 @@ func (m *Memory) SaveMemory(content string) error {
 	return os.WriteFile(filepath.Join(m.workspace, m.sharedMemoryFile()), []byte(content), 0o644)
 }
 
-// SaveScriptMemory overwrites the script-scoped story memory
-// (script_<id>/MEMORY.md). No-op in free/legacy modes: F7 free mode
-// discards story candidates, so there is no script file to write.
+// SaveScriptMemory overwrites the script/profile memory file.
 func (m *Memory) SaveScriptMemory(content string) error {
 	if !m.isScriptScope() {
 		return nil
@@ -379,12 +381,13 @@ const autoPersistLLMTimeout = 60 * time.Second
 
 // AutoPersistMemory uses an LLM to extract roleplay memory facts from
 // recent USER messages only (F5: assistant replies are never fed back)
-// and routes them by the frozen F5/F7 table:
+// and routes verified user profile facts to USER.md. Relationship and story
+// candidates come from untrusted user text and are not canonical facts, so
+// roleplay mode discards them instead of persisting them as long-term memory.
 //
-//	user_info (称呼/偏好类)      -> USER.md            (chatter row, global)
-//	user_info (其余) + relationship -> shared/MEMORY.md
-//	story                       -> script_<id>/MEMORY.md (script mode)
-//	story in free mode          -> discarded (no script file)
+//	user_info (称呼/偏好类) -> USER.md (chatter row, cross-mode)
+//	user_info (其余)        -> discarded
+//	relationship / story    -> discarded
 //
 // Output schema is frozen (single JSON, no markdown fences):
 //
@@ -470,23 +473,26 @@ func AutoPersistMemory(ctx context.Context, mem *Memory, prov provider.Provider,
 		return
 	}
 
-	// Route by the frozen F5/F7 table.
-	var userFacts, sharedFacts, storyFacts []string
+	// Only stable user profile details are safe to persist from user messages.
+	// API-selected relationship and timeline facts are supplied per request and
+	// must not be inferred from user claims by this extractor.
+	var userFacts []string
 	for _, fact := range result.UserInfo {
 		if routeUserInfoToUserProfile(fact) {
 			userFacts = append(userFacts, fact)
-		} else {
-			sharedFacts = append(sharedFacts, fact)
 		}
 	}
-	sharedFacts = append(sharedFacts, result.Relationship...)
-	storyFacts = append(storyFacts, result.Story...)
+	if len(result.UserInfo)-len(userFacts)+len(result.Relationship)+len(result.Story) > 0 {
+		slog.Debug("auto-persist: discarded unconfirmed relationship and story candidates",
+			"user_info", len(result.UserInfo)-len(userFacts),
+			"relationship", len(result.Relationship),
+			"story", len(result.Story))
+	}
 
 	// Serialize AutoPersist writes per (agent, user) across scopes so the
 	// free and script Memory instances cannot lose USER.md updates (F7 P0).
-	// The whole read-modify-write of USER.md / shared / script files must
-	// run under the lock: reading before it would let two goroutines base
-	// their append on the same stale snapshot and drop updates.
+	// Keep the USER.md read-modify-write under the per-user lock so concurrent
+	// scope instances cannot lose profile updates.
 	if mem.userLock != nil {
 		mem.userLock.Lock()
 		defer mem.userLock.Unlock()
@@ -503,31 +509,6 @@ func AutoPersistMemory(ctx context.Context, mem *Memory, prov provider.Provider,
 		}
 	}
 
-	// 其余 user_info / relationship -> shared/MEMORY.md
-	if len(sharedFacts) > 0 {
-		currentShared := mem.LoadSharedMemory()
-		next := appendFactSection(currentShared, "Auto-persisted", sharedFacts)
-		if err := mem.SaveMemoryWithScan(next); err != nil {
-			slog.Warn("auto-persist: failed to save shared MEMORY.md", "error", err)
-		} else {
-			slog.Info("auto-persist: updated shared MEMORY.md", "facts", len(sharedFacts))
-		}
-	}
-
-	// story -> script_<id>/MEMORY.md (script mode only; free discards)
-	if len(storyFacts) > 0 {
-		if !mem.isScriptScope() {
-			slog.Debug("auto-persist: dropping story facts in non-script scope", "facts", len(storyFacts))
-		} else {
-			currentScript := mem.LoadScriptMemory()
-			next := appendFactSection(currentScript, "Auto-persisted", storyFacts)
-			if err := mem.SaveScriptMemory(next); err != nil {
-				slog.Warn("auto-persist: failed to save script MEMORY.md", "error", err)
-			} else {
-				slog.Info("auto-persist: updated script MEMORY.md", "facts", len(storyFacts))
-			}
-		}
-	}
 }
 
 // AutoPersistResult mirrors the frozen F5 output JSON schema.
@@ -539,7 +520,7 @@ type AutoPersistResult struct {
 
 // userProfileKeywords drives the frozen F5/F7 user_info sub-routing: a
 // user_info fact mentioning these 用户画像 keywords goes to USER.md; the
-// rest goes to shared/MEMORY.md. Aligned with apps/api extractor.ts
+// rest goes to the active scope's MEMORY.md. Aligned with apps/api extractor.ts
 // USER_INFO_PATTERNS (称呼/名字/喜欢/讨厌/偏好/最爱/习惯/职业/年龄等).
 var userProfileKeywords = []string{
 	"称呼", "名字", "自称", "来自", "住在", "职业", "工作", "从事",
@@ -548,7 +529,7 @@ var userProfileKeywords = []string{
 }
 
 // routeUserInfoToUserProfile reports whether a user_info fact belongs in
-// USER.md (称呼/偏好类) rather than shared/MEMORY.md (F5/F7 frozen rule).
+// USER.md (称呼/偏好类) rather than active-scope MEMORY.md.
 func routeUserInfoToUserProfile(fact string) bool {
 	for _, kw := range userProfileKeywords {
 		if strings.Contains(fact, kw) {
