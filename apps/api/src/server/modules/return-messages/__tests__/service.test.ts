@@ -96,6 +96,14 @@ vi.mock('../../fastclaw/adapter.js', () => ({
   appendSessionMessage: mockAppendSessionMessage,
 }));
 
+vi.mock('../../../config/index.js', () => ({
+  config: {
+    get useRoleplayAgents() {
+      return process.env.USE_ROLEPLAY_AGENTS !== 'false';
+    },
+  },
+}));
+
 vi.mock('drizzle-orm/pg-core', () => ({
   alias: (table: unknown) => table,
 }));
@@ -155,6 +163,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.stubEnv('USE_ROLEPLAY_AGENTS', 'false');
   mockGenerateReturnMessageContent.mockResolvedValue('回来吧。');
   mockAppendSessionMessage.mockResolvedValue(undefined);
 

@@ -1,6 +1,17 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { buildSystemPrompt } from '../prompt-builder.js';
 import type { Script, CharacterWithPrompts } from '../service.js';
+
+vi.mock('../../../config/index.js', () => ({
+  config: {
+    get useRoleplayAgents() {
+      return process.env.USE_ROLEPLAY_AGENTS !== 'false';
+    },
+  },
+}));
+
+beforeEach(() => vi.stubEnv('USE_ROLEPLAY_AGENTS', 'false'));
+afterEach(() => vi.unstubAllEnvs());
 
 function makeCharacter(overrides: Partial<CharacterWithPrompts> = {}): CharacterWithPrompts {
   return {
@@ -177,6 +188,20 @@ describe('buildSystemPrompt', () => {
 
     expect(prompt).not.toContain('偶尔在回复末尾附上当前情绪标签');
     expect(prompt).not.toContain('[情绪: Neutral/Happy/Sad/Angry/Thinking]');
+  });
+
+  it('includes selected roleplay state as request context without restoring static character prompts', async () => {
+    vi.stubEnv('USE_ROLEPLAY_AGENTS', 'true');
+    vi.resetModules();
+    const { buildSystemPrompt: roleplayBuildSystemPrompt } = await import('../prompt-builder.js');
+    const prompt = roleplayBuildSystemPrompt(makeCharacter(), null, {
+      mode: 'free',
+      roleplayContext: '当前阶段：2000 年初见。用户身份：自由用户。',
+    });
+
+    expect(prompt).toContain('当前阶段：2000 年初见。用户身份：自由用户。');
+    expect(prompt).not.toContain('You are a helpful assistant.');
+    expect(prompt).not.toContain('已知信息：');
   });
 
   // ── NEW: mode=free prompt isolation ──

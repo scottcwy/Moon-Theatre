@@ -13,6 +13,8 @@ const streamRequestSchema = z.object({
   clientMessageId: z.string().min(1).max(128).regex(/^[\x20-\x7E]+$/).optional(),
   mode: z.enum(['script', 'free']).optional(),
   scriptId: z.string().uuid().optional(),
+  roleplayProfileId: z.string().min(1).max(64).optional(),
+  roleplayStoryTimeId: z.string().min(1).max(64).optional(),
 });
 
 export async function OPTIONS(request: NextRequest) {

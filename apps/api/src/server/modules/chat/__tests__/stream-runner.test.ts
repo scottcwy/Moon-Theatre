@@ -18,6 +18,7 @@ const refundConsumedPointsMock = vi.fn();
 const checkInputMock = vi.fn();
 const checkOutputMock = vi.fn();
 const getCharacterWithPromptsMock = vi.fn();
+const buildSystemPromptMock = vi.fn(() => 'system prompt');
 const getScriptByIdMock = vi.fn();
 const getChatSessionScopeMock = vi.fn();
 const findOrCreateSessionMock = vi.fn();
@@ -111,7 +112,7 @@ vi.mock('../index.js', async () => {
     readonly code = 'session_scope_mismatch';
   }
   return {
-    buildSystemPrompt: vi.fn(() => 'system prompt'),
+    buildSystemPrompt: buildSystemPromptMock,
     findOrCreateSession: findOrCreateSessionMock,
     getCharacterWithPrompts: getCharacterWithPromptsMock,
     getScriptById: getScriptByIdMock,
@@ -433,6 +434,8 @@ describe('runChatStream', () => {
       status: 'active',
       mode: 'script',
       scriptId: 'script-1',
+      roleplayProfileId: null,
+      roleplayStoryTimeId: null,
     });
 
     const { runChatStream } = await import('../stream-runner.js');
@@ -455,6 +458,8 @@ describe('runChatStream', () => {
       'session-1',
       'script',
       'script-1',
+      undefined,
+      { profileId: null, storyTimeId: null },
     );
     // 4.3：会话脚本与角色当前脚本相同 → scripts 全请求只查 1 次（buildPromptContext 复用）
     expect(getScriptByIdMock).toHaveBeenCalledTimes(1);
@@ -730,6 +735,29 @@ describe('runChatStream', () => {
   });
 
   it('retries an acquired turn with its persisted generation snapshot', async () => {
+    vi.stubEnv('USE_ROLEPLAY_AGENTS', 'true');
+    getCharacterWithPromptsMock.mockResolvedValueOnce({
+      id: 'character-1',
+      name: '以撒',
+      avatarUrl: '/avatar.png',
+      identity: '布雷诺青年',
+      description: '青年',
+      scriptId: 'script-1',
+      initialRelationship: '初识',
+      agentId: 'role-yisa',
+      status: 'active',
+      prompts: null,
+    });
+    getChatSessionScopeMock.mockResolvedValueOnce({
+      id: 'session-1',
+      userId: 'user-1',
+      characterId: 'character-1',
+      status: 'active',
+      mode: 'script',
+      scriptId: 'script-1',
+      roleplayProfileId: 'aoding',
+      roleplayStoryTimeId: 'opening_2000',
+    });
     resolveClientTurnMock.mockResolvedValue({
       status: 'acquired_existing',
       sessionId: 'session-1',
@@ -760,14 +788,19 @@ describe('runChatStream', () => {
     const response = await runChatStream({
       userId: 'user-1',
       characterId: 'character-1',
+      sessionId: 'session-1',
       message: '继续调查',
       modelTier: 'standard',
       clientMessageId: 'client-1',
+      mode: 'script',
+      scriptId: 'script-1',
     });
     await readEvents(response);
 
     expect(consumePointsMock).toHaveBeenCalledWith('user-1', 7, 'consume_user-message-1_2');
-    expect(streamChatMock).toHaveBeenCalledWith('prompt-from-first-accept', '继续调查', expect.any(Object));
+    expect(streamChatMock).toHaveBeenCalledWith('prompt-from-first-accept', '继续调查', expect.objectContaining({
+      scope: 'script:script-1:profile:aoding',
+    }));
   });
 
   it('discards out-of-scope drafts, refunds points, records usage, and skips effects', async () => {
@@ -1205,6 +1238,119 @@ describe('runChatStream', () => {
   });
 
   describe('runChatStream roleplay (USE_ROLEPLAY_AGENTS=true)', () => {
+    it('isolates legacy free sessions that stored an original-character identity', async () => {
+      vi.stubEnv('USE_ROLEPLAY_AGENTS', 'true');
+      getCharacterWithPromptsMock.mockResolvedValueOnce({
+        id: 'character-1',
+        name: '以撒',
+        avatarUrl: '/avatar.png',
+        identity: '布雷诺青年',
+        description: '青年',
+        scriptId: 'script-1',
+        initialRelationship: '初识',
+        agentId: 'role-yisa',
+        status: 'active',
+        prompts: null,
+      });
+      getChatSessionScopeMock.mockResolvedValueOnce({
+        id: 'session-1',
+        userId: 'user-1',
+        characterId: 'character-1',
+        status: 'active',
+        mode: 'free',
+        scriptId: null,
+        roleplayProfileId: 'dailila',
+        roleplayStoryTimeId: 'opening_2000',
+      });
+      findOrCreateSessionMock.mockResolvedValueOnce({
+        id: 'session-1',
+        mode: 'free',
+        scriptId: null,
+        roleplayProfileId: 'dailila',
+        roleplayStoryTimeId: 'opening_2000',
+      });
+      const { runChatStream } = await import('../stream-runner.js');
+
+      const response = await runChatStream({
+        userId: 'user-1',
+        characterId: 'character-1',
+        sessionId: 'session-1',
+        message: '你好',
+        modelTier: 'standard',
+        roleplayProfileId: 'dailila',
+        roleplayStoryTimeId: 'opening_2000',
+      });
+      await readEvents(response);
+
+      expect(findOrCreateSessionMock).toHaveBeenCalledWith(
+        'user-1',
+        'character-1',
+        'standard',
+        'session-1',
+        'free',
+        null,
+        undefined,
+        { profileId: 'dailila', storyTimeId: 'opening_2000' },
+      );
+      expect(buildSystemPromptMock).toHaveBeenCalledWith(
+        expect.anything(),
+        null,
+        expect.objectContaining({
+          roleplayContext: expect.stringContaining('自由聊天状态'),
+        }),
+      );
+      expect(streamChatMock).toHaveBeenCalledWith('system prompt', '你好', expect.objectContaining({ scope: 'free' }));
+    });
+
+    it('sends the selected script identity and stage as the active relation scope', async () => {
+      vi.stubEnv('USE_ROLEPLAY_AGENTS', 'true');
+      resolveClientTurnMock.mockResolvedValueOnce({
+        status: 'created',
+        sessionId: 'session-1',
+        userMessageId: 'user-message-1',
+        userMessage: '奥丁，你还记得吗？',
+        generationAttempt: 1,
+      });
+      getCharacterWithPromptsMock.mockResolvedValueOnce({
+        id: 'character-1',
+        name: '以撒',
+        avatarUrl: '/avatar.png',
+        identity: '布雷诺青年',
+        description: '青年',
+        scriptId: 'script-1',
+        initialRelationship: '初识',
+        agentId: 'role-yisa',
+        status: 'active',
+        prompts: null,
+      });
+
+      const { runChatStream } = await import('../stream-runner.js');
+      const response = await runChatStream({
+        userId: 'user-1',
+        characterId: 'character-1',
+        message: '奥丁，你还记得吗？',
+        modelTier: 'standard',
+        mode: 'script',
+        scriptId: 'script-1',
+        roleplayProfileId: 'aoding',
+        roleplayStoryTimeId: 'opening_2000',
+        clientMessageId: 'client-1',
+      });
+      await readEvents(response);
+
+      expect(resolveClientTurnMock).toHaveBeenCalledWith(expect.objectContaining({
+        roleplaySelection: { profileId: 'aoding', storyTimeId: 'opening_2000' },
+      }));
+      expect(buildSystemPromptMock).toHaveBeenCalledWith(
+        expect.objectContaining({ agentId: 'role-yisa' }),
+        expect.anything(),
+        expect.objectContaining({ roleplayContext: expect.stringContaining('当前有效关系') }),
+      );
+      expect(streamChatMock).toHaveBeenCalledWith('system prompt', '奥丁，你还记得吗？', expect.objectContaining({
+        scope: 'script:script-1:profile:aoding',
+      }));
+    });
+
     it('skips clean history and memories, sends roleplay headers with only system+user messages', async () => {
       vi.stubEnv('USE_ROLEPLAY_AGENTS', 'true');
       const { runChatStream } = await import('../stream-runner.js');
@@ -1226,7 +1372,7 @@ describe('runChatStream', () => {
         ],
         userId: 'user-1',
         sessionId: 'session-1',
-        scope: 'script:script-1',
+        scope: 'script:script-1:profile:free_user',
         messageId: 'client-1',
       }));
     });

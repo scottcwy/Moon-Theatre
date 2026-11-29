@@ -28,6 +28,7 @@ export type ChatGenerationSnapshot = {
   agentId: string | null;
   mode: 'script' | 'free';
   scriptId: string | null;
+  roleplayScope?: string | null;
 };
 
 export const users = pgTable('users', {
@@ -129,6 +130,8 @@ export const chatSessions = pgTable('chat_sessions', {
   modelTier: modelTierEnum('model_tier').default('standard').notNull(),
   mode: chatModeEnum('mode').notNull(),
   scriptId: uuid('script_id').references(() => scripts.id),
+  roleplayProfileId: varchar('roleplay_profile_id', { length: 64 }),
+  roleplayStoryTimeId: varchar('roleplay_story_time_id', { length: 64 }),
   status: sessionStatusEnum('status').default('active').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -138,10 +141,23 @@ export const chatSessions = pgTable('chat_sessions', {
     sql`(${table.mode} = 'script' AND ${table.scriptId} IS NOT NULL) OR (${table.mode} = 'free' AND ${table.scriptId} IS NULL)`,
   ),
   activeFreeSessionUnique: uniqueIndex('chat_sessions_active_free_unique')
-    .on(table.userId, table.characterId, table.mode)
+    .on(
+      table.userId,
+      table.characterId,
+      table.mode,
+      sql`coalesce(${table.roleplayProfileId}, '')`,
+      sql`coalesce(${table.roleplayStoryTimeId}, '')`,
+    )
     .where(sql`${table.status} = 'active' and ${table.mode} = 'free'`),
   activeScriptSessionUnique: uniqueIndex('chat_sessions_active_script_unique')
-    .on(table.userId, table.characterId, table.mode, table.scriptId)
+    .on(
+      table.userId,
+      table.characterId,
+      table.mode,
+      table.scriptId,
+      sql`coalesce(${table.roleplayProfileId}, '')`,
+      sql`coalesce(${table.roleplayStoryTimeId}, '')`,
+    )
     .where(sql`${table.status} = 'active' and ${table.mode} = 'script'`),
 }));
 

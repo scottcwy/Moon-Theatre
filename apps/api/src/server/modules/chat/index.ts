@@ -37,6 +37,7 @@ export type {
   CharacterWithPrompts,
   ChatMode,
   ChatSessionScope,
+  RoleplaySessionSelection,
   FinalizeAssistantTurnResult,
   ChatGenerationSnapshot,
   GenerationAttemptStatus,

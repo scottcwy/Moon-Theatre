@@ -61,7 +61,7 @@ interface FastClawCheckResult {
 }
 
 export async function GET() {
-  const roleplayMode = process.env.USE_ROLEPLAY_AGENTS === 'true';
+  const roleplayMode = config.useRoleplayAgents;
   const checks = {
     api: { ok: true },
     db: await checkDatabase(roleplayMode),
@@ -255,7 +255,7 @@ async function checkFastClaw(): Promise<FastClawCheckResult> {
     return { ok: false, configured: true, error: 'FASTCLAW_AGENT_ID is required for business chat readiness' };
   }
 
-  const roleplayMode = process.env.USE_ROLEPLAY_AGENTS === 'true';
+  const roleplayMode = config.useRoleplayAgents;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), Math.min(config.fastclawTimeoutMs, 5000));

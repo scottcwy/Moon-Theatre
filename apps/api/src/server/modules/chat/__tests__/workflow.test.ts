@@ -47,11 +47,20 @@ vi.mock('../../achievements/index.js', () => ({
   unlockAchievementsForChat: vi.fn(),
 }));
 
+vi.mock('../../../config/index.js', () => ({
+  config: {
+    get useRoleplayAgents() {
+      return process.env.USE_ROLEPLAY_AGENTS !== 'false';
+    },
+  },
+}));
+
 describe('chat completion workflow', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
     vi.unstubAllEnvs();
+    vi.stubEnv('USE_ROLEPLAY_AGENTS', 'false');
     effectRunState.clear();
     insertMock.mockReturnValue({ values: valuesMock });
     valuesMock.mockReturnValue({ onConflictDoUpdate: onConflictDoUpdateMock });

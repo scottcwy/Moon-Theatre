@@ -17,8 +17,8 @@ const rawConfig = {
   fastclawAgentId: process.env.FASTCLAW_AGENT_ID || '',
   fastclawTimeoutMs: parseInt(process.env.FASTCLAW_TIMEOUT_MS || '120000', 10),
   fastclawFallbackEnabled: process.env.FASTCLAW_FALLBACK_ENABLED === 'true',
-  // 角色 Agent 架构总开关：默认 false 保持现状（单 agent + API 组装 system prompt）。
-  useRoleplayAgents: process.env.USE_ROLEPLAY_AGENTS === 'true',
+  // 角色 Agent 是默认对话路径；显式设 false 可在发布故障时回退到 API 拼接提示词。
+  useRoleplayAgents: process.env.USE_ROLEPLAY_AGENTS !== 'false',
   chatEffectsAsyncEnabled: process.env.CHAT_EFFECTS_ASYNC_ENABLED === 'true',
   paymentProvider: process.env.PAYMENT_PROVIDER || 'mock',
   paymentMerchantId: process.env.PAYMENT_MERCHANT_ID || '',

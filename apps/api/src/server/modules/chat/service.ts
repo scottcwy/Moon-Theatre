@@ -69,6 +69,13 @@ export interface ChatSessionScope {
   status: 'active' | 'archived';
   mode: ChatMode;
   scriptId: string | null;
+  roleplayProfileId: string | null;
+  roleplayStoryTimeId: string | null;
+}
+
+export interface RoleplaySessionSelection {
+  profileId: string | null;
+  storyTimeId: string | null;
 }
 
 export type ResolveClientTurnInput = {
@@ -80,6 +87,7 @@ export type ResolveClientTurnInput = {
   sessionId?: string;
   mode?: ChatMode;
   scriptId?: string;
+  roleplaySelection?: RoleplaySessionSelection;
 };
 
 export type ResolveClientTurnResult =
@@ -228,6 +236,8 @@ export async function getChatSessionScope(
       status: chatSessions.status,
       mode: chatSessions.mode,
       scriptId: chatSessions.scriptId,
+      roleplayProfileId: chatSessions.roleplayProfileId,
+      roleplayStoryTimeId: chatSessions.roleplayStoryTimeId,
     })
     .from(chatSessions)
     .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
@@ -244,7 +254,14 @@ export async function findOrCreateSession(
   mode: ChatMode,
   scriptId?: string | null,
   client?: ChatQueryClient,
-): Promise<{ id: string; mode: ChatMode; scriptId: string | null }> {
+  roleplaySelection: RoleplaySessionSelection = { profileId: null, storyTimeId: null },
+): Promise<{
+  id: string;
+  mode: ChatMode;
+  scriptId: string | null;
+  roleplayProfileId: string | null;
+  roleplayStoryTimeId: string | null;
+}> {
   const executor = queryClient(client);
   const requestedScriptId = scriptId ?? null;
   if (mode === 'script' && !requestedScriptId) {
@@ -263,6 +280,8 @@ export async function findOrCreateSession(
         status: chatSessions.status,
         mode: chatSessions.mode,
         scriptId: chatSessions.scriptId,
+        roleplayProfileId: chatSessions.roleplayProfileId,
+        roleplayStoryTimeId: chatSessions.roleplayStoryTimeId,
       })
       .from(chatSessions)
       .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.status, 'active')))
@@ -277,7 +296,12 @@ export async function findOrCreateSession(
     if (existing.characterId !== characterId) {
       throw new Error('Session character mismatch');
     }
-    if (existing.mode !== mode || existing.scriptId !== requestedScriptId) {
+    if (
+      existing.mode !== mode ||
+      existing.scriptId !== requestedScriptId ||
+      existing.roleplayProfileId !== roleplaySelection.profileId ||
+      existing.roleplayStoryTimeId !== roleplaySelection.storyTimeId
+    ) {
       throw new SessionScopeMismatchError(
         sessionId,
         existing.mode,
@@ -286,7 +310,13 @@ export async function findOrCreateSession(
         requestedScriptId,
       );
     }
-    return { id: existing.id, mode: existing.mode as ChatMode, scriptId: existing.scriptId };
+    return {
+      id: existing.id,
+      mode: existing.mode as ChatMode,
+      scriptId: existing.scriptId,
+      roleplayProfileId: existing.roleplayProfileId,
+      roleplayStoryTimeId: existing.roleplayStoryTimeId,
+    };
   }
 
   // P2-2 4.3：mode/scriptId 由调用方传入（new-session 路径复用已加载的 character.scriptId），
@@ -306,18 +336,42 @@ export async function findOrCreateSession(
   } else {
     activeConditions.push(eq(chatSessions.mode, 'free'));
   }
+  activeConditions.push(roleplaySelection.profileId
+    ? eq(chatSessions.roleplayProfileId, roleplaySelection.profileId)
+    : isNull(chatSessions.roleplayProfileId));
+  activeConditions.push(roleplaySelection.storyTimeId
+    ? eq(chatSessions.roleplayStoryTimeId, roleplaySelection.storyTimeId)
+    : isNull(chatSessions.roleplayStoryTimeId));
 
   const [existing] = await executor
-    .select({ id: chatSessions.id, mode: chatSessions.mode, scriptId: chatSessions.scriptId })
+    .select({
+      id: chatSessions.id,
+      mode: chatSessions.mode,
+      scriptId: chatSessions.scriptId,
+      roleplayProfileId: chatSessions.roleplayProfileId,
+      roleplayStoryTimeId: chatSessions.roleplayStoryTimeId,
+    })
     .from(chatSessions)
     .where(and(...activeConditions))
     .limit(1);
 
   if (existing) {
-    return { id: existing.id, mode: existing.mode as ChatMode, scriptId: existing.scriptId };
+    return {
+      id: existing.id,
+      mode: existing.mode as ChatMode,
+      scriptId: existing.scriptId,
+      roleplayProfileId: existing.roleplayProfileId,
+      roleplayStoryTimeId: existing.roleplayStoryTimeId,
+    };
   }
 
-  let created: { id: string; mode: ChatMode; scriptId: string | null } | undefined;
+  let created: {
+    id: string;
+    mode: ChatMode;
+    scriptId: string | null;
+    roleplayProfileId: string | null;
+    roleplayStoryTimeId: string | null;
+  } | undefined;
   try {
     [created] = await executor
       .insert(chatSessions)
@@ -328,20 +382,40 @@ export async function findOrCreateSession(
         status: 'active',
         mode,
         scriptId: scriptIdValue,
+        roleplayProfileId: roleplaySelection.profileId,
+        roleplayStoryTimeId: roleplaySelection.storyTimeId,
       })
-      .returning({ id: chatSessions.id, mode: chatSessions.mode, scriptId: chatSessions.scriptId });
+      .returning({
+        id: chatSessions.id,
+        mode: chatSessions.mode,
+        scriptId: chatSessions.scriptId,
+        roleplayProfileId: chatSessions.roleplayProfileId,
+        roleplayStoryTimeId: chatSessions.roleplayStoryTimeId,
+      });
   } catch (error: unknown) {
     const constraint = mode === 'script'
       ? 'chat_sessions_active_script_unique'
       : 'chat_sessions_active_free_unique';
     if (isUniqueConstraintError(error, constraint)) {
       const [winner] = await executor
-        .select({ id: chatSessions.id, mode: chatSessions.mode, scriptId: chatSessions.scriptId })
+        .select({
+          id: chatSessions.id,
+          mode: chatSessions.mode,
+          scriptId: chatSessions.scriptId,
+          roleplayProfileId: chatSessions.roleplayProfileId,
+          roleplayStoryTimeId: chatSessions.roleplayStoryTimeId,
+        })
         .from(chatSessions)
         .where(and(...activeConditions))
         .limit(1);
       if (winner) {
-        return { id: winner.id, mode: winner.mode as ChatMode, scriptId: winner.scriptId };
+        return {
+          id: winner.id,
+          mode: winner.mode as ChatMode,
+          scriptId: winner.scriptId,
+          roleplayProfileId: winner.roleplayProfileId,
+          roleplayStoryTimeId: winner.roleplayStoryTimeId,
+        };
       }
     }
     throw error;
@@ -350,7 +424,13 @@ export async function findOrCreateSession(
   if (!created) {
     throw new Error('Failed to create chat session');
   }
-  return { id: created.id, mode: created.mode as ChatMode, scriptId: created.scriptId };
+  return {
+    id: created.id,
+    mode: created.mode as ChatMode,
+    scriptId: created.scriptId,
+    roleplayProfileId: created.roleplayProfileId,
+    roleplayStoryTimeId: created.roleplayStoryTimeId,
+  };
 }
 
 export class SessionScopeMismatchError extends Error {
@@ -815,6 +895,7 @@ async function resolveClientTurnLocked(
       resolvedMode,
       resolvedScriptId,
       client,
+      input.roleplaySelection,
     );
     const userMessage = await saveUserMessage(session.id, input.message, {
       clientMessageId: input.clientMessageId,

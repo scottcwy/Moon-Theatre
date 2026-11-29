@@ -219,6 +219,22 @@ describe('0004_chat_modes_and_memory_scopes.sql', () => {
 // ============================================================
 // Drizzle Schema Tests (static / no DB)
 // ============================================================
+describe('0013_mean_whistler.sql roleplay session scope', () => {
+  const migrationPath = path.resolve(
+    __dirname,
+    '../../../../drizzle/0013_mean_whistler.sql',
+  );
+
+  it('stores and indexes the selected profile and story time', () => {
+    const sql = fs.readFileSync(migrationPath, 'utf-8');
+    expect(sql).toMatch(/ADD COLUMN "roleplay_profile_id"/i);
+    expect(sql).toMatch(/ADD COLUMN "roleplay_story_time_id"/i);
+    expect(sql).toMatch(/COALESCE\("roleplay_profile_id"/i);
+    expect(sql).toMatch(/COALESCE\("roleplay_story_time_id"/i);
+    expect(sql).toContain("'free_user'");
+  });
+});
+
 describe('Drizzle schema P0 changes', () => {
   it('exports chatModeEnum with enumName chat_mode and values [script, free]', async () => {
     const schema = await import('../schema.js');
@@ -250,6 +266,12 @@ describe('Drizzle schema P0 changes', () => {
     const schema = await import('../schema.js');
     expect(schema.chatSessions.scriptId).toBeDefined();
     expect(schema.chatSessions.scriptId.name).toBe('script_id');
+  });
+
+  it('chatSessions table has roleplay profile and story time columns', async () => {
+    const schema = await import('../schema.js');
+    expect(schema.chatSessions.roleplayProfileId.name).toBe('roleplay_profile_id');
+    expect(schema.chatSessions.roleplayStoryTimeId.name).toBe('roleplay_story_time_id');
   });
 
   it('memories table has scope column', async () => {

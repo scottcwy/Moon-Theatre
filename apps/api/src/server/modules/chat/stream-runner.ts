@@ -27,7 +27,8 @@ import {
   ScriptUnavailableError,
   SessionScopeMismatchError,
 } from './index.js';
-import type { ChatMode, ChatSessionScope, Script } from './index.js';
+import type { ChatMode, ChatSessionScope, RoleplaySessionSelection, Script } from './index.js';
+import { buildRoleplayContext, getRoleplayRuntimeCard, RoleplaySelectionError } from './roleplay-context.js';
 import { extractUserRecap } from './prompt-builder.js';
 import { createStreamingOutputCleaner, sanitizeAssistantOutput } from './output-sanitizer.js';
 import { classifyChatScopeNonBlocking, settleScopeWithinGrace, type ScopeClassification } from './scope-classifier.js';
@@ -91,6 +92,17 @@ export interface ChatStreamInput {
   clientMessageId?: string;
   mode?: ChatMode;
   scriptId?: string;
+  roleplayProfileId?: string;
+  roleplayStoryTimeId?: string;
+}
+
+interface ResolvedRequestScope {
+  mode: ChatMode;
+  scriptId: string | null;
+  script: Script | null;
+  roleplaySelection: RoleplaySessionSelection;
+  roleplayContext: string | null;
+  roleplayScope: string | null;
 }
 
 export const STREAM_HEADERS = {
@@ -132,10 +144,13 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
     return errorResponse('Character not found', 404);
   }
 
-  let scope: { mode: ChatMode; scriptId: string | null; script: Script | null };
+  let scope: ResolvedRequestScope;
   try {
     scope = await resolveRequestScope(input, character, persistedScope);
   } catch (error) {
+    if (error instanceof RoleplaySelectionError) {
+      return errorResponse(error.message, 400);
+    }
     if (error instanceof SessionScopeMismatchError) {
       return errorResponse('session_scope_mismatch', 409);
     }
@@ -157,6 +172,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
       sessionId,
       mode: scope.mode,
       ...(scope.scriptId !== null ? { scriptId: scope.scriptId } : {}),
+      roleplaySelection: scope.roleplaySelection,
     });
 
     switch (resolved.status) {
@@ -214,6 +230,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
             agentId: character.agentId ?? null,
             mode: scope.mode,
             scriptId: scope.scriptId,
+            roleplayScope: scope.roleplayScope,
           });
         }
         return createPreparedGenerationResponse({
@@ -238,6 +255,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
           generationSnapshot: resolved.userMessage.generationSnapshot ?? undefined,
           mode: scope.mode,
           scriptId: scope.scriptId,
+          roleplayScope: scope.roleplayScope,
         });
       }
       case 'created': {
@@ -280,6 +298,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
             agentId: character.agentId ?? null,
             mode: scope.mode,
             scriptId: scope.scriptId,
+            roleplayScope: scope.roleplayScope,
           });
         }
         return createPreparedGenerationResponse({
@@ -303,6 +322,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
           generationAttempt: resolved.generationAttempt,
           mode: scope.mode,
           scriptId: scope.scriptId,
+          roleplayScope: scope.roleplayScope,
         });
       }
     }
@@ -315,6 +335,8 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
     sessionId,
     scope.mode,
     scope.scriptId,
+    undefined,
+    scope.roleplaySelection,
   );
   const userMsg = await saveUserMessage(session.id, message, clientMessageId ? { clientMessageId } : {});
 
@@ -344,7 +366,14 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
   const cleanHistory = config.useRoleplayAgents
     ? []
     : await getCleanHistoryMessages(userId, session.id, clientMessageId);
-  const promptContext = await buildPromptContext(userId, characterId, character, session, cleanHistory, scope.script);
+  const promptContext = await buildPromptContext(
+    userId,
+    characterId,
+    character,
+    { ...session, roleplayContext: scope.roleplayContext },
+    cleanHistory,
+    scope.script,
+  );
 
   return createPreparedGenerationResponse({
     requestStartedAt,
@@ -367,6 +396,7 @@ export async function runChatStream(input: ChatStreamInput): Promise<Response> {
     generationAttempt: userMsg.generationAttempt,
     mode: session.mode,
     scriptId: session.scriptId,
+          roleplayScope: scope.roleplayScope,
   });
 }
 
@@ -374,7 +404,28 @@ async function resolveRequestScope(
   input: ChatStreamInput,
   character: NonNullable<Awaited<ReturnType<typeof getCharacterWithPrompts>>>,
   persistedScope?: ChatSessionScope | null,
-): Promise<{ mode: ChatMode; scriptId: string | null; script: Script | null }> {
+): Promise<ResolvedRequestScope> {
+  if (!config.useRoleplayAgents && (input.roleplayProfileId || input.roleplayStoryTimeId)) {
+    throw new RoleplaySelectionError('roleplay selections require the FastClaw roleplay Agent path');
+  }
+  const resolveRoleplayState = (mode: ChatMode, scriptId: string | null, profileId?: string | null, storyTimeId?: string | null) => {
+    const roleplayContext = config.useRoleplayAgents
+      ? buildRoleplayContext(
+          getRoleplayRuntimeCard(character.agentId),
+          profileId,
+          storyTimeId,
+          mode,
+          scriptId,
+        )
+      : null;
+    return {
+      roleplaySelection: config.useRoleplayAgents
+        ? { profileId: roleplayContext?.profileId ?? null, storyTimeId: roleplayContext?.storyTimeId ?? null }
+        : { profileId: profileId ?? null, storyTimeId: storyTimeId ?? null },
+      roleplayContext: roleplayContext?.text ?? null,
+      roleplayScope: roleplayContext?.scope ?? null,
+    };
+  };
   const currentScript = character.scriptId ? await getScriptById(character.scriptId) : null;
   if (character.scriptId && (!currentScript || currentScript.status !== 'active')) {
     throw new ScriptUnavailableError();
@@ -404,32 +455,72 @@ async function resolveRequestScope(
       }
     }
 
+    const requestedProfileId = input.roleplayProfileId ?? persisted.roleplayProfileId;
+    const requestedStoryTimeId = input.roleplayStoryTimeId ?? persisted.roleplayStoryTimeId;
+    if (
+      (input.roleplayProfileId && input.roleplayProfileId !== persisted.roleplayProfileId) ||
+      (input.roleplayStoryTimeId && input.roleplayStoryTimeId !== persisted.roleplayStoryTimeId)
+    ) {
+      throw new SessionScopeMismatchError(
+        input.sessionId,
+        persisted.mode,
+        persisted.scriptId,
+        input.mode ?? persisted.mode,
+        input.scriptId ?? persisted.scriptId,
+      );
+    }
+
     if (persisted.mode === 'script') {
       if (!persisted.scriptId) throw new ScriptUnavailableError();
       // P2-2 4.3：会话脚本与角色当前脚本相同时复用 currentScript；结果随 scope 返回，
       // buildPromptContext 不再第 3 次查询 scripts（常规会话路径 scripts 查询 = 1 次）。
       const script = persisted.scriptId === character.scriptId ? currentScript : await getScriptById(persisted.scriptId);
       if (!script || script.status !== 'active') throw new ScriptUnavailableError();
-      return { mode: persisted.mode, scriptId: persisted.scriptId, script };
+      return {
+        mode: persisted.mode,
+        scriptId: persisted.scriptId,
+        script,
+        ...resolveRoleplayState(persisted.mode, persisted.scriptId, requestedProfileId, requestedStoryTimeId),
+      };
     }
-    return { mode: persisted.mode, scriptId: persisted.scriptId, script: null };
+    const roleplayState = resolveRoleplayState(
+      persisted.mode,
+      null,
+      undefined,
+      undefined,
+    );
+    roleplayState.roleplaySelection = {
+      profileId: persisted.roleplayProfileId,
+      storyTimeId: persisted.roleplayStoryTimeId,
+    };
+    return { mode: persisted.mode, scriptId: persisted.scriptId, script: null, ...roleplayState };
   }
 
   if (input.mode === 'free') {
-    return { mode: 'free', scriptId: null, script: null };
+    return { mode: 'free', scriptId: null, script: null, ...resolveRoleplayState('free', null, input.roleplayProfileId, input.roleplayStoryTimeId) };
   }
 
   if (input.mode === 'script') {
     if (!input.scriptId || input.scriptId !== character.scriptId || !currentScript) {
       throw new ScriptUnavailableError();
     }
-    return { mode: 'script', scriptId: input.scriptId, script: currentScript };
+    return {
+      mode: 'script',
+      scriptId: input.scriptId,
+      script: currentScript,
+      ...resolveRoleplayState('script', input.scriptId, input.roleplayProfileId, input.roleplayStoryTimeId),
+    };
   }
 
   if (!currentScript || !character.scriptId) {
     throw new ScriptUnavailableError();
   }
-  return { mode: 'script', scriptId: character.scriptId, script: currentScript };
+  return {
+    mode: 'script',
+    scriptId: character.scriptId,
+    script: currentScript,
+    ...resolveRoleplayState('script', character.scriptId, input.roleplayProfileId, input.roleplayStoryTimeId),
+  };
 }
 
 async function createPreparedGenerationResponse(input: {
@@ -453,6 +544,7 @@ async function createPreparedGenerationResponse(input: {
   generationAttempt: number;
   mode: ChatMode;
   scriptId: string | null;
+  roleplayScope?: string | null;
   generationSnapshot?: {
     modelTier: 'casual' | 'standard' | 'immersive';
     modelName: string;
@@ -465,6 +557,7 @@ async function createPreparedGenerationResponse(input: {
     agentId: string | null;
     mode: ChatMode;
     scriptId: string | null;
+    roleplayScope?: string | null;
   };
 }): Promise<Response> {
   const snapshot = input.generationSnapshot;
@@ -479,6 +572,7 @@ async function createPreparedGenerationResponse(input: {
   const agentId = snapshot ? snapshot.agentId : input.agentId;
   const mode = snapshot ? snapshot.mode : input.mode;
   const scriptId = snapshot ? snapshot.scriptId : input.scriptId;
+  const roleplayScope = snapshot?.roleplayScope ?? input.roleplayScope;
 
   if (typeof ensureGenerationAttempt === 'function') {
     await ensureGenerationAttempt(input.userMessageId, input.generationAttempt, pointsPerCall);
@@ -536,6 +630,7 @@ async function createPreparedGenerationResponse(input: {
     generationAttempt: input.generationAttempt,
     mode,
     scriptId,
+    roleplayScope: input.roleplayScope,
   });
 }
 
@@ -543,7 +638,7 @@ async function buildPromptContext(
   userId: string,
   characterId: string,
   character: NonNullable<Awaited<ReturnType<typeof getCharacterWithPrompts>>>,
-  scope: { mode: ChatMode; scriptId: string | null },
+  scope: Pick<ResolvedRequestScope, 'mode' | 'scriptId' | 'roleplayContext'>,
   cleanHistory: Array<{ role: 'user' | 'assistant'; content: string }>,
   script: Script | null,
 ): Promise<{ systemPrompt: string; scriptTitle?: string; worldSetting?: string }> {
@@ -567,6 +662,7 @@ async function buildPromptContext(
     systemPrompt: buildSystemPrompt(character, script, {
       mode: scope.mode,
       preferredName: user?.preferredName ?? undefined,
+      roleplayContext: scope.roleplayContext ?? undefined,
       ...(config.useRoleplayAgents
         ? {}
         : {
@@ -773,6 +869,7 @@ function createGenerationResponse(input: {
   generationAttempt: number;
   mode: ChatMode;
   scriptId: string | null;
+  roleplayScope?: string | null;
 }): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -812,7 +909,7 @@ function createGenerationResponse(input: {
             agentId: input.agentId ?? undefined,
             userId: input.userId,
             sessionId: input.sessionId,
-            scope: input.mode === 'script' && input.scriptId ? `script:${input.scriptId}` : 'free',
+            scope: input.roleplayScope ?? (input.mode === 'script' && input.scriptId ? `script:${input.scriptId}:profile:free_user` : 'free'),
             ...(input.clientMessageId ? { messageId: input.clientMessageId } : {}),
           } : {}),
         })) {

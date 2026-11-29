@@ -46,6 +46,8 @@ vi.mock('../../../db/schema', () => ({
     modelTier: 'chatSessions.modelTier',
     mode: 'chatSessions.mode',
     scriptId: 'chatSessions.scriptId',
+    roleplayProfileId: 'chatSessions.roleplayProfileId',
+    roleplayStoryTimeId: 'chatSessions.roleplayStoryTimeId',
   },
   messages: {
     id: 'messages.id',
@@ -130,6 +132,8 @@ function sessionRow(overrides: Record<string, unknown> = {}) {
     status: 'active',
     mode: 'script',
     scriptId: 'script-1',
+    roleplayProfileId: null,
+    roleplayStoryTimeId: null,
     ...overrides,
   };
 }
@@ -140,6 +144,8 @@ function createdSessionRow(overrides: Record<string, unknown> = {}) {
     id: 'session-1',
     mode: 'script',
     scriptId: 'script-1',
+    roleplayProfileId: null,
+    roleplayStoryTimeId: null,
     ...overrides,
   };
 }
@@ -1150,6 +1156,56 @@ describe('findOrCreateSession boundary validation', () => {
     const result = await findOrCreateSession('user-1', 'char-1', 'casual', undefined, 'free', undefined);
     expect(result.mode).toBe('free');
     expect(result.scriptId).toBeNull();
+  });
+
+  it('persists the selected roleplay profile and story time on a new session', async () => {
+    selectLimitMock.mockResolvedValueOnce([]);
+    insertReturningMock.mockResolvedValueOnce([createdSessionRow({
+      mode: 'free',
+      scriptId: null,
+      roleplayProfileId: 'aoding',
+      roleplayStoryTimeId: 'opening_2000',
+    })]);
+
+    const { findOrCreateSession } = await import('../service.js');
+    const result = await findOrCreateSession(
+      'user-1',
+      'char-1',
+      'casual',
+      undefined,
+      'free',
+      null,
+      undefined,
+      { profileId: 'aoding', storyTimeId: 'opening_2000' },
+    );
+
+    expect(valuesMock).toHaveBeenCalledWith(expect.objectContaining({
+      roleplayProfileId: 'aoding',
+      roleplayStoryTimeId: 'opening_2000',
+    }));
+    expect(result.roleplayProfileId).toBe('aoding');
+    expect(result.roleplayStoryTimeId).toBe('opening_2000');
+  });
+
+  it('keeps roleplay identity and timeline fixed for an existing session', async () => {
+    selectLimitMock.mockResolvedValueOnce([sessionRow({
+      mode: 'free',
+      scriptId: null,
+      roleplayProfileId: 'aoding',
+      roleplayStoryTimeId: 'opening_2000',
+    })]);
+
+    const { findOrCreateSession } = await import('../service.js');
+    await expect(findOrCreateSession(
+      'user-1',
+      'char-1',
+      'casual',
+      'session-1',
+      'free',
+      null,
+      undefined,
+      { profileId: 'free_user', storyTimeId: 'opening_2000' },
+    )).rejects.toMatchObject({ code: 'session_scope_mismatch' });
   });
 });
 

@@ -10,6 +10,7 @@ export interface PromptContext {
   bondExp?: number;
   mode?: 'script' | 'free';
   preferredName?: string;
+  roleplayContext?: string;
 }
 
 const PRODUCTION_GUARDRAILS = [
@@ -88,6 +89,10 @@ export function buildSystemPrompt(
       ? bondLevelName(bondLevelFromExp(context.bondExp))
       : bondLevelName(context.bondLevel ?? 1);
     parts.push(`当前羁绊等级：${levelName}`);
+  }
+
+  if (config.useRoleplayAgents && context?.roleplayContext) {
+    parts.push(context.roleplayContext);
   }
 
   // 角色 Agent 架构（USE_ROLEPLAY_AGENTS=true）：角色静态 prompt 由 FastClaw 角色卡

@@ -139,6 +139,7 @@ describe('GET /api/ready FastClaw chat speed guard', () => {
   });
 
   it('fails readiness when the FastClaw agent exceeds chat runtime limits', async () => {
+    vi.stubEnv('USE_ROLEPLAY_AGENTS', 'false');
     vi.stubEnv('FASTCLAW_BASE_URL', 'http://fastclaw:18953');
     vi.stubEnv('FASTCLAW_API_KEY', 'fc_test');
     vi.stubEnv('FASTCLAW_AGENT_ID', 'agt_slow');
@@ -175,6 +176,7 @@ describe('GET /api/ready FastClaw chat speed guard', () => {
   });
 
   it('fails readiness when the FastClaw agent enables any tool iteration', async () => {
+    vi.stubEnv('USE_ROLEPLAY_AGENTS', 'false');
     vi.stubEnv('FASTCLAW_BASE_URL', 'http://fastclaw:18953');
     vi.stubEnv('FASTCLAW_API_KEY', 'fc_test');
     vi.stubEnv('FASTCLAW_AGENT_ID', 'agt_tools');
@@ -204,6 +206,7 @@ describe('GET /api/ready FastClaw chat speed guard', () => {
   });
 
   it('passes readiness when the FastClaw agent is within chat runtime limits', async () => {
+    vi.stubEnv('USE_ROLEPLAY_AGENTS', 'false');
     vi.stubEnv('FASTCLAW_BASE_URL', 'http://fastclaw:18953');
     vi.stubEnv('FASTCLAW_API_KEY', 'fc_test');
     vi.stubEnv('FASTCLAW_AGENT_ID', 'agt_speed');
@@ -236,6 +239,7 @@ describe('GET /api/ready FastClaw chat speed guard', () => {
   });
 
   it('fails readiness with 503 and db.ok=false when the database is unreachable', async () => {
+    vi.stubEnv('USE_ROLEPLAY_AGENTS', 'false');
     vi.stubEnv('FASTCLAW_BASE_URL', 'http://fastclaw:18953');
     vi.stubEnv('FASTCLAW_API_KEY', 'fc_test');
     vi.stubEnv('FASTCLAW_AGENT_ID', 'agt_db_down');
@@ -266,6 +270,7 @@ describe('GET /api/ready FastClaw chat speed guard', () => {
   });
 
   it('fails readiness when the FastClaw agent has model-level thinking enabled', async () => {
+    vi.stubEnv('USE_ROLEPLAY_AGENTS', 'false');
     vi.stubEnv('FASTCLAW_BASE_URL', 'http://fastclaw:18953');
     vi.stubEnv('FASTCLAW_API_KEY', 'fc_test');
     vi.stubEnv('FASTCLAW_AGENT_ID', 'agt_thinking_on');
@@ -297,6 +302,7 @@ describe('GET /api/ready FastClaw chat speed guard', () => {
   });
 
   it('fails readiness when the FastClaw agent runtime spec omits thinking', async () => {
+    vi.stubEnv('USE_ROLEPLAY_AGENTS', 'false');
     vi.stubEnv('FASTCLAW_BASE_URL', 'http://fastclaw:18953');
     vi.stubEnv('FASTCLAW_API_KEY', 'fc_test');
     vi.stubEnv('FASTCLAW_AGENT_ID', 'agt_no_thinking');

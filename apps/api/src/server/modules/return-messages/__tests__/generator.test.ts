@@ -15,6 +15,14 @@ vi.mock('../../fastclaw/adapter.js', () => ({
   streamChat: mockStreamChat,
 }));
 
+vi.mock('../../../config/index.js', () => ({
+  config: {
+    get useRoleplayAgents() {
+      return process.env.USE_ROLEPLAY_AGENTS !== 'false';
+    },
+  },
+}));
+
 const character = {
   characterName: '白藏',
   systemPrompt: '你是白藏，月见庭院的狐神。',
@@ -32,6 +40,7 @@ function mockStream(events: StreamEvent[]): void {
 }
 
 beforeEach(() => {
+  vi.stubEnv('USE_ROLEPLAY_AGENTS', 'false');
   mockStreamChat.mockReset();
 });
 
