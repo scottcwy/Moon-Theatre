@@ -1,5 +1,6 @@
 import tsPlugin from '@typescript-eslint/eslint-plugin';
 import tsParser from '@typescript-eslint/parser';
+import nextPlugin from '@next/eslint-plugin-next';
 
 export default [
   {
@@ -32,6 +33,10 @@ export default [
       // 平台差异实现保留与另一平台一致的签名，未使用的参数以 `_` 前缀标记。
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
     },
+  },
+  {
+    ...nextPlugin.flatConfig.coreWebVitals,
+    files: ['apps/api/src/**/*.{js,jsx,ts,tsx}'],
   },
   {
     // 首页用 require 加载视觉 fixture，靠编译期常量让生产构建整段移除；静态 import 会把 fixture JSON 打进生产主包。

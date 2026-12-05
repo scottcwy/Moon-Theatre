@@ -583,7 +583,6 @@ async function createPreparedGenerationResponse(input: {
   const agentId = snapshot ? snapshot.agentId : input.agentId;
   const mode = snapshot ? snapshot.mode : input.mode;
   const scriptId = snapshot ? snapshot.scriptId : input.scriptId;
-  const roleplayScope = snapshot?.roleplayScope ?? input.roleplayScope;
   const roleplayBoundary = snapshot?.roleplayBoundary ?? input.roleplayBoundary;
 
   if (typeof ensureGenerationAttempt === 'function') {
