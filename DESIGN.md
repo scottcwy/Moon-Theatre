@@ -1,10 +1,8 @@
 # 月满楼小程序设计系统（当前 H5 剧场视觉）
 
-> 状态：`FROZEN`（当前视觉契约）
-> 实现状态：`IMPLEMENTED`
-> 验收状态：`PARTIAL / VISUAL_BLOCKED`（功能 E2E 通过；13 帧视觉门禁受开发者工具 `390×844` 阻塞，要求 `375×812`）
-> 第二份合同：`FROZEN / IMPLEMENTED / VISUAL_BLOCKED`（12 帧已实现；整屏视觉受 `390×844` 阻塞；8/9 整屏 `BLOCKED`）
-> 最后更新：2026-10-20 · 基线提交 `1047c5b`
+> 本文是当前视觉系统摘要；精确帧状态和最新验收结论以 `docs/specs/README.md` 及对应视觉 Spec 为准。
+> 第二份合同的验收并非整体通过：细节结果、阻塞项和像素指标以该 Spec 最新报告为准。
+> 最后核对：2026-11-05 · 代码基线 `f7772b0`
 
 ## 1. 权威与边界
 
@@ -118,14 +116,14 @@
 
 | 新帧 | 生产路由 | 状态 |
 | --- | --- | --- |
-| `1030:2153` | `pages/home/index` | 未实现 |
-| `1030:1731` | `pages/chat/index` | 未实现 |
-| `1030:2331` | `pages/profile/index` | 未实现 |
-| `1030:2424` / `1030:2514` | `pages/chat/list` | 未实现（新增搜索态，不替换 1-2080） |
-| `1030:2580` / `1030:2752` | `pages/home/index` | 未实现 |
-| `1030:2823` / `1030:3196` | `pages/quota/buy` | 未实现（UI-only） |
-| `1030:2932` / `1030:3331` | `pages/quota/result` | 未实现（UI-only） |
-| `1030:3028` | `pages/share/preview` | 未实现 |
+| `1030:2153` | `pages/home/index` | 已实现；验收按第二份合同 Spec 最新记录 |
+| `1030:1731` | `pages/chat/index` | 已实现；验收按第二份合同 Spec 最新记录 |
+| `1030:2331` | `pages/profile/index` | 已实现；验收按第二份合同 Spec 最新记录 |
+| `1030:2424` / `1030:2514` | `pages/chat/list` | 已实现（登录后的新增搜索态；不替换 1-2080） |
+| `1030:2580` / `1030:2752` | `pages/home/index` | 已实现；验收按第二份合同 Spec 最新记录 |
+| `1030:2823` / `1030:3196` | `pages/quota/buy` | 已实现（UI-only 视觉壳；支付业务沿用现有逻辑） |
+| `1030:2932` / `1030:3331` | `pages/quota/result` | 已实现（UI-only 视觉壳；支付业务沿用现有逻辑） |
+| `1030:3028` | `pages/share/preview` | 已实现 |
 
 ## 6. 允许偏差
 
@@ -142,5 +140,5 @@
 - `test:e2e:ui`：记忆页退役后的 12/12 主页面通过；个人页与社区/聊天列表共享庭院背景，分享预览显示真实角色图。
 - `test:e2e:ui:auth`：21/21 通过。
 - `test:e2e:visual-frames`：阻塞于开发者工具 `390×844`，要求 `375×812`；不得宣称 13 帧视觉完全通过。
-- `test:e2e:visual-frames:second-contract`：尚未实现；8/9 整屏视觉 `BLOCKED`，组件基线在 `docs/specs/evidence/2026-10-19-second-contract/component-375x812/`。
+- `test:e2e:visual-frames:second-contract`：测试运行器和帧矩阵已实现；验收指标未全部通过。旧证据中的 8/9 整屏阻塞及后续测量结果以第二份合同 Spec 最新记录为准，组件基线在 `docs/specs/evidence/2026-10-19-second-contract/component-375x812/`。
 - 证据：`apps/miniapp/e2e/artifacts/`、`docs/specs/evidence/`、`docs/reports/2026-10-01-h5-visual-migration-acceptance.md`（快照 + 2026-10-19 更新）。

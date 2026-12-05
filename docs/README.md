@@ -1,6 +1,6 @@
 # 文档索引与权威地图
 
-> 最后更新：2026-11-05 · 基线提交 `88e0867`
+> 最后核对：2026-11-05 · 代码基线 `f7772b0`
 > 原则：代码现实优先；同一主题只保留一个权威来源；历史快照必须明确标注。
 
 ## 1. 按主题查文档
@@ -11,8 +11,8 @@
 | 聊天领域词表 | `CONTEXT.md` | Client Message ID、Script/Free Mode、Bond、Return Message 等 |
 | 当前技术架构 | `docs/技术开发架构与前后端文档.md` | 仓库结构、页面、模块、部署总览；不定义视觉权威 |
 | V1 历史技术基线 | `docs/technical-spec-v1.md` | 仅供追溯 V1 方案；当前实现以代码和当前架构文档为准 |
-| API 契约 | `docs/api-v1.md` | 45 个 API 路径的请求/响应说明；路径覆盖与代码对齐 |
-| Web 运营后台需求 | [Web 运营管理后台 V1 Spec](./specs/2026-10-31-web-admin-spec.md) | `FROZEN / PLANNED` revision 3；优先角色卡与玩家聊天历史；独立邮箱管理员，同域同服务器部署；整体未验收 |
+| API 契约 | `docs/api-v1.md` | API 请求/响应说明；以该文档端点表及源码路由共同核对，路径覆盖变化时同步维护 |
+| Web 运营后台需求 | [Web 运营管理后台 V1 Spec](./specs/2026-10-31-web-admin-spec.md) | 冻结需求及剩余实现/验收范围见 Spec 状态矩阵；当前已有部分后台 API 能力，不把代码存在等同于整体验收 |
 | Miniapp 个人页组件复用 | [个人页设计系统与组件复用 Spec](./specs/2026-10-31-个人页设计系统与组件复用Spec.md) | `FROZEN / IMPLEMENTED / VERIFIED / SUPERSEDED_IN_PART`；组件复用、社区/聊天共享庭院背景与 E2E 已通过，footer 挂载位置以新 Spec 为准 |
 | Miniapp Tab 生命周期与导航 | [Tab 页面生命周期与底部导航统一重构 Spec](./specs/2026-11-04-Miniapp-Tab页面生命周期与底部导航统一重构Spec.md) | `FROZEN / IMPLEMENTED / VERIFIED`；H5 与微信四 Tab 切换、请求去重、静默刷新和认证生命周期通过；仓库级认证 UI 21/21 |
 | Miniapp 首页剧本横幅导航 | [首页剧本横幅重复导航修复 Spec](./specs/2026-11-04-首页剧本横幅重复导航修复Spec.md) | `FROZEN / IMPLEMENTED / VERIFIED`；CTA 阻止冒泡后单次导航，两类点击均只增加一层页面栈 |
@@ -51,5 +51,5 @@
 - `test:e2e:ui:real`：非空库记 `seedStatus=skipped-existing-content` 后 5/5 通过。
 - `test:e2e:ui:real-chat`：2/2 通过；首页真实数据与两轮真实 LLM 上下文延续通过。
 - `test:e2e:visual-frames`：`BLOCKED`，开发者工具固定 `390×844`，要求 `375×812`。
-- `test:e2e:visual-frames:second-contract`：已实现；整屏视觉门禁受开发者工具 `390×844` 阻塞，证据见 `apps/miniapp/e2e/artifacts/visual-frames-second-contract/`。
+- `test:e2e:visual-frames:second-contract`：runner 已实现；视觉验收结果与阻塞按第二份合同 Spec 最新运行记录为准，证据见 `apps/miniapp/e2e/artifacts/visual-frames-second-contract/`。
 - 未完成：真机、真实登录、CDN、3x 资源复验。

@@ -191,39 +191,37 @@ rtk docker compose exec -T postgres pg_restore -U postgres -d juben_sha --clean 
 
 恢复后重启 api 并执行第 4 节健康检查。
 
-## 9. v1.1 上线检查清单
+## 9. 当前版本发布检查清单
 
-> **上线阻断：真实支付服务商联调未完成。`PAYMENT_PROVIDER` 必须为 `aggregate` 且四参数（`PAYMENT_MERCHANT_ID` / `PAYMENT_APP_ID` / `PAYMENT_SECRET` / `PAYMENT_NOTIFY_URL`）齐全方可上线。**
+本节是当前通用发布流程，不绑定某个历史版本号。每次发布记录代码提交、不可变镜像 tag/digest、小程序版本和执行结果；生产环境当前运行版本及已应用 migration 必须在服务器核实，不能从仓库 HEAD 推断。
 
-v1.1（聊天体验：剧本/自由模式、剧本目录、记忆作用域、回访留言）上线时按序执行。镜像 tag **由发布负责人填写**，仓库不预设具体值。
+> **含真实收费的正式上线阻断：** 真实支付服务商联调必须完成。当前代码的 `aggregate` Provider 尚不能据此证明真实渠道预下单可用；配置完整只代表通过本地配置校验，不代表支付验收通过。联调未完成时不得把 mock 或合成支付凭证作为真实收款链路。
 
-1. 构建并推送 `api` / `api-tools` / `fastclaw` 新镜像（`linux/amd64`）：按第 3 节 buildx 命令产出三个新镜像并推送（tag 由发布负责人填写，例如日期 + 提交短哈希，但不得沿用 07-06 快照 tag）。
-2. 在服务器根 `.env` 更新 `API_IMAGE` / `API_TOOLS_IMAGE` / `FASTCLAW_IMAGE` 为步骤 1 的新 tag。
-3. 拉取并启动：
+1. 确认目标 release commit 干净且有记录；使用唯一 tag（建议 `YYYYMMDD-<git短哈希>`，不得使用 `-dirty` 或可变的 `latest`）。分别构建并推送 API、API tools、FastClaw 镜像；平台为 `linux/amd64`，命令见第 3 节。记录 registry digest。
+2. 更新服务器 `.env` 中的 `API_IMAGE`、`API_TOOLS_IMAGE`、`FASTCLAW_IMAGE`，使用本次已记录的 tag/digest；Postgres 与 Caddy 镜像版本也记录在发布单中。
+3. 破坏性迁移或正式发布前先做 PostgreSQL 与 FastClaw 命名卷备份。执行：
 
 ```bash
 rtk docker compose pull
-rtk docker compose up -d
+rtk docker compose up -d postgres fastclaw
+rtk docker compose --profile tools run --rm api-migrate
+rtk docker compose up -d api caddy
 ```
 
-4. 确认数据库迁移 `0004`–`0012` 已应用（`api-migrate` 执行后核对迁移记录；`0012` 为支付活动记录与审计幂等键的 additive 迁移）。
-5. 小程序生产构建 + 产物校验：
+4. 若且仅若是全新空数据库，按第 3 节规则执行一次 `api-seed`；普通升级不得运行 seed。迁移应用情况按实际 `api-migrate` 输出/数据库记录核实。当前仓库 migration 文件为 `0000`–`0013`；不要把此号码当成服务器已应用版本的证据。
+5. 等待服务稳定并检查 `/api/health`、`/api/ready`。roleplay Agent 清单、模型运行规格及新角色 provisioning 要求以当前共享契约、`scripts/provision-roleplay-agents.mjs` 和 readiness 实际结果为准；变更 Agent 清单时先 provision，再发布依赖它的 API。
+6. 构建并核验小程序产物：
 
 ```bash
 rtk pnpm build:miniapp:prod
 ```
 
-   `build:miniapp:prod` 内部执行 `build:weapp:prod` 并自动运行 `verify:weapp`；等价旧方式为 `rtk pnpm --filter @juben-sha/miniapp build:weapp:prod`（同样含 verify）。
+该脚本从 `apps/miniapp/config/hosts.json` 读取生产域名并运行 `verify:weapp`。按发布流程上传体验版/正式版并验证登录、内容浏览、聊天及支付链路。
+7. 如验证失败，按第 6 节回退业务镜像并重新执行 readiness 与关键链路检查。数据库迁移没有自动回滚；按备份恢复步骤处理，需考虑恢复窗口内的数据丢失及 FastClaw 数据一致性。
 
-6. 上线后执行第 4 节健康检查（`/api/health`、`/api/ready`）与小程序关键链路联调。
+**发布顺序/兼容性：** API、FastClaw 运行时和 Agent 配置之间存在版本约束。升级前先核对 readiness 要求与对应 Spec；必要时先发布向后兼容的 FastClaw/Agent 配置，再发布 API。回滚顺序按兼容关系反向执行，并在切换前备份 FastClaw 数据卷。不得照搬下方或旧版本报告中的历史镜像 tag、迁移范围或线上状态。
 
-> 注：v1.1 对应 `origin/main` 的迁移 `0004`–`0009`；07-06 快照是 2026-08-10 的历史状态（见 `docs/版本说明-dev.md`），实际服务器镜像需按第 3 节命令重新核查。
-
-> 注（fastclaw-disable-model-thinking 发布顺序）：FastClaw 新镜像（含 `thinking=off` 请求参数）必须先于 apps/api（含新 ready 校验）发布，并确认 agent 配置 `thinking="off"` 已生效（`GET /v1/agents/{id}/runtime-spec` 返回 `thinking=off`）；回滚顺序相反（先回 apps/api 再回 FastClaw 镜像与配置）。旧 FastClaw（runtime-spec 无 `thinking`）遇新 ready 校验会失败，属安全失败；新 FastClaw + 旧 apps/api 直接通过，属可接受（旧版无此要求），非回归。
-
-> 注（fastclaw-roleplay-agent-architecture 发布/回滚，2026-08-14）：FastClaw 补丁（F1–F5/F7–F10）和角色 Agent provisioning 必须先完成，`/api/ready` 全量检查通过后再发布默认启用 roleplay 的 apps/api。旧默认 Agent 保留且保持非 roleplay。回滚时先将 apps/api 环境设为 `USE_ROLEPLAY_AGENTS=false`，再回滚 FastClaw；旧 FastClaw + 新 apps/api 时 `resolveAgent` 会静默回退默认/首个 Agent 造成角色错乱，`/api/ready` 的完整 Agent 集合校验作为哨兵。发布/回滚前备份 FastClaw `fastclaw-data` 卷（见第 7 节）。
-
-> 注（新增角色 Agent）：先向 `packages/shared/src/roleplay-agents.json` 与 `seedCharacters` 成对追加稳定的 `agentId`，再运行 `node scripts/provision-roleplay-agents.mjs --apply` 创建/同步 FastClaw Agent；确认 `/api/ready` 对新清单的每一项都通过后，才能发布对应 API。禁止先发布 API 或让 readiness 改为从数据库动态接受任意 Agent 集合，否则旧 FastClaw 缺项会在运行时静默回退到默认 Agent。
+支付 Provider 的真实协议、回调、退款及对账验收范围，随对应支付实现与服务商合同核实；`PAYMENT_PROVIDER=aggregate` 和四项配置完整不等于真实支付联调通过。
 
 ## 10. 附录 A：微信后台上线清单（非仓库操作，人工执行）
 
